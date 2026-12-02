@@ -482,7 +482,7 @@ object RecommendationEngine {
     )
 
     private fun languageTags(title: String, context: String = ""): Set<String> {
-        fun labels(text: String) = languageName.findAll(text).map { it.value.lowercase() }.toSet()
+        fun labels(text: String) = languageName.findAll(text.replace("Bollywood", "Hindi", ignoreCase = true)).map { it.value.lowercase() }.toSet()
         val explicit = labels(titleAnnotation.findAll(title).joinToString(" ") { it.value })
         if (explicit.isNotEmpty()) return explicit
         val scripts = languageScripts.filterValues { range -> title.any { it in range } }.keys
@@ -500,6 +500,19 @@ object RecommendationEngine {
             }
         }
         return languageWeights
+    }
+
+    fun moodLanguages(profile: ListenerProfile, nowMs: Long): Set<String> {
+        val scores = listeningLanguages(profile, nowMs)
+        val best = scores.values.maxOrNull() ?: return setOf("english")
+        return scores.filterValues { it >= best * 0.5 }.keys
+    }
+
+    fun matchesMoodLanguage(title: String, context: String, languages: Set<String>, requireLabel: Boolean): Boolean {
+        val tags = languageTags(title, context)
+        if (tags.isNotEmpty()) return tags.all { it in languages }
+        if ("english" in languages && languages.size == 1 && title.any { it in 'ऀ'..'ॿ' }) return false
+        return !requireLabel
     }
 
     private fun conflictsWithLanguages(tags: Set<String>, weights: Map<String, Double>, strongest: Double): Boolean =

@@ -506,16 +506,15 @@ object YtMusicRepository {
      * Signed out, YouTube pairs nothing, so the request is not made at all.
      */
     private suspend fun officialVersion(song: Song, wantAudio: Boolean): Song? {
-        if (Innertube.cookie == null) return null
         val pair = try {
-            InnertubeParser.parseVersionPair(Innertube.next(song.videoId), song.videoId, wantAudio)
+            InnertubeParser.parseVersionPair(Innertube.next(song.videoId, audioOnly = wantAudio), song.videoId, wantAudio)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "version pair lookup failed for '${song.title}': ${e.message}")
             return null
         } ?: run {
-            if (!wantAudio) videoVersionCache.putIfAbsent(song.videoId, Optional.empty())
+            if (!wantAudio && Innertube.cookie != null) videoVersionCache.putIfAbsent(song.videoId, Optional.empty())
             Log.d(TAG, "version pair: YouTube pairs nothing with '${song.title}'")
             return null
         }

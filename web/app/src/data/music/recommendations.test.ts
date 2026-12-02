@@ -11,6 +11,8 @@ import {
   featuredMoodForHour,
   isContradictoryForMood,
   moodById,
+  matchesMoodLanguage,
+  moodSourceLanguages,
   rankTracks,
   selectMoodPlaylists,
 } from './recommendations';
@@ -394,4 +396,13 @@ it('follows the current radio language even when a playlist label conflicts', ()
   const conflicting = { ...track('ta', 'ஒரு பாடல்', 'Artist B'), album: { name: 'English Pop', id: 'al' } };
   const english = track('en', 'Next (English)', 'Artist C');
   expect(enhanceAutoplayTracks([seed], [conflicting, english], getTasteProfile()).map(t => t.videoId)).toEqual(['en']);
+});
+
+it('keeps English Love out of regional and unlabelled playlists when song history lacks tags', () => {
+  const languages = moodSourceLanguages({ ...getTasteProfile(), tracks: {} }, Date.now()).split(',');
+  expect(languages).toEqual(['english']);
+  expect(matchesMoodLanguage('English Love Songs', 'English Pop', languages, true)).toBe(true);
+  expect(matchesMoodLanguage('Romantic Bollywood', 'Romantic Bollywood', languages, true)).toBe(false);
+  expect(matchesMoodLanguage('Love Hits', 'Regional charts', languages, true)).toBe(false);
+  expect(matchesMoodLanguage('प्यार', '', languages, false)).toBe(false);
 });

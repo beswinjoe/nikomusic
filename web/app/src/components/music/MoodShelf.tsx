@@ -10,6 +10,7 @@ import {
   MOOD_CATEGORIES_BROWSE_ID,
   rankTracks,
   moodSourceLanguages,
+  matchesMoodLanguage,
   selectMoodPlaylists,
   type MoodDefinition,
   type ScoredCandidate,
@@ -25,7 +26,7 @@ const MOOD_CACHE_MS = 10 * 60_000;
  * Generates and starts a personalized, anti-repetitive queue for [mood].
  * Blends mood playlists with listener favorites while excluding contradictory or skipped tracks.
  */
-export async function playMoodStation(mood: MoodDefinition): Promise<void> {
+export async function playMoodStation(mood: MoodDefinition): Promise<'empty' | void> {
   const request = ++moodRequest;
   const profile = getTasteProfile();
   const seed = Date.now();
@@ -33,13 +34,16 @@ export async function playMoodStation(mood: MoodDefinition): Promise<void> {
 
   let candidates: ScoredCandidate[] = [];
   const languages = moodSourceLanguages(profile, seed);
+  const preferred = languages.split(',');
+  const sourceMatches = (item: MusicItem) =>
+    matchesMoodLanguage(item.title, item.title + ' ' + item.subtitle, preferred, true);
   const cached = moodQueueCache.get(mood.id);
   if (cached && cached.languages === languages && seed - cached.fetchedAt < MOOD_CACHE_MS && cached.candidates.length >= 16) {
     candidates = [...cached.candidates];
   } else {
     try {
       const page = await fetchBrowse({ browseId: MOOD_CATEGORIES_BROWSE_ID, params: mood.params });
-      const selected = selectMoodPlaylists(page, mood, profile, 4, seed);
+      const selected = selectMoodPlaylists({ ...page, grid: page.grid.filter(sourceMatches), shelves: page.shelves.map(s => ({ ...s, items: s.items.filter(sourceMatches) })) }, mood, profile, 4, seed);
       const loaded = await Promise.all(
         selected.map(async ({ item, shelfTitle }) => {
           try {
@@ -61,10 +65,10 @@ export async function playMoodStation(mood: MoodDefinition): Promise<void> {
 
     // Fallback search when YTM category shelves return too few tracks
     if (candidates.length < 15) {
-      for (const query of mood.fallbackQueries) {
+      for (const query of [mood.title + ' songs playlist', ...mood.fallbackQueries].flatMap(q => preferred.map(lang => lang + ' ' + q))) {
         try {
           const searchRes = await fetchSearch(query);
-          const playlistHit = searchRes.playlists.find((p: MusicItem) => p.kind === 'playlist');
+          const playlistHit = searchRes.playlists.find((p: MusicItem) => p.kind === 'playlist' && sourceMatches(p));
           if (playlistHit) {
             const { page: playlist } = await fetchPlaylist(playlistHit.id);
             candidates.push(
@@ -74,22 +78,6 @@ export async function playMoodStation(mood: MoodDefinition): Promise<void> {
                 sourcePlaylistSubtitle: playlistHit.subtitle,
               })),
             );
-          }
-          for (const song of searchRes.songs.slice(0, 10)) {
-            candidates.push({
-              track: {
-                videoId: song.id,
-                title: song.title,
-                artists: song.artists,
-                album: song.album,
-                durationSec: song.durationSec,
-                explicit: song.explicit,
-                thumbnail: song.thumbnail,
-                index: null,
-                plays: null,
-              },
-              sourcePlaylistTitle: mood.title,
-            });
           }
           if (candidates.length >= 25) break;
         } catch {
@@ -103,7 +91,7 @@ export async function playMoodStation(mood: MoodDefinition): Promise<void> {
     }
   }
 
-  const ranked = rankTracks(candidates, profile, {
+  const ranked = rankTracks(candidates.filter(c => matchesMoodLanguage(c.track.title, c.track.album?.name ?? '', preferred, false)), profile, {
     mode: 'mood',
     mood,
     recentOpeners,
@@ -112,7 +100,8 @@ export async function playMoodStation(mood: MoodDefinition): Promise<void> {
     seed,
   });
 
-  if (request !== moodRequest || !ranked.length) return;
+  if (request !== moodRequest) return;
+  if (!ranked.length) return 'empty';
   recordMoodPick(
     mood.id,
     ranked.slice(0, 5).map((t) => t.videoId),
@@ -128,12 +117,14 @@ import { MoodVectorArt } from './MoodArtwork';
 
 export function MoodCard({ mood }: { mood: MoodDefinition }) {
   const [loading, setLoading] = useState(false);
+  const [empty, setEmpty] = useState(false);
 
   const handleClick = async () => {
     if (loading) return;
     setLoading(true);
+    setEmpty(false);
     try {
-      await playMoodStation(mood);
+      setEmpty(await playMoodStation(mood) === 'empty');
     } finally {
       setLoading(false);
     }
@@ -164,7 +155,7 @@ export function MoodCard({ mood }: { mood: MoodDefinition }) {
         >
           {mood.title}
         </button>
-        <span className="truncate type-callout text-secondary">{mood.tagline}</span>
+        <span className="truncate type-callout text-secondary">{empty ? 'No matching tracks. Try again.' : mood.tagline}</span>
       </div>
     </div>
   );

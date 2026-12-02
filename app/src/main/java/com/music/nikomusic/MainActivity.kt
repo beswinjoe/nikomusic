@@ -2744,13 +2744,12 @@ private fun NikoMusicApp(
             position = player.position,
             durationMs = player.durationMs,
             audioVersionSwitching = switchingAudioVersion,
-            onToggleVideo = if (song.localUri == null && !song.isUnresolvedSpotify &&
-                song.videoId !in missingVersions && (effectiveSong.isOriginalVideoCandidate() ||
-                    (!song.isVideo && rememberOriginalVideoAvailability(
-                        song, true, convertedFromVideo != null && convertedAudioId == song.videoId, false,
-                    ) == true))
-            ) {
-                { togglePlayerVersion(song, effectiveSong) }
+            onToggleVideo = if (song.localUri == null && !song.isUnresolvedSpotify) {
+                {
+                    if (song.isVideo && !effectiveSong.isOriginalVideoCandidate()) {
+                        showQueueNotice(versionContext.getString(R.string.no_video_version))
+                    } else togglePlayerVersion(song, effectiveSong)
+                }
             } else null,
             qualityUpgraded = player.isQualityUpgraded,
             onPlayPause = {

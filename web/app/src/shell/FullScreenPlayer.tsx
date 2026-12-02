@@ -210,14 +210,9 @@ export function FullScreenPlayer() {
   const frameReady = useHasVideo(track?.videoId);
   const failed = useVideo(s => !!track && !!s.unavailableIds[track.videoId]);
   useEffect(() => {
-    let cancelled = false;
     setWatching(false);
     setPair(null);
     setSwitchError(null);
-    if (entry) void resolveTrackModeVersion(entry.track, 'video').then(video => {
-      if (!cancelled && video) setPair({ entry: entry.entryId, poster: entry.track, video });
-    }).catch(() => {});
-    return () => { cancelled = true; };
     // An intentional version switch keeps this queue entry and its original poster track.
   }, [entry?.entryId]);
   useEffect(() => {
@@ -235,19 +230,31 @@ export function FullScreenPlayer() {
     return () => { cancelled = true; stop?.(); };
   }, [showing, track, ready, mixing, deckIndex]);
   async function togglePicture() {
-    if (!selection || !entry || pending) return;
+    if (!entry || pending || mixing) return;
     setPending(true);
     const next = !watching;
     setSwitchError(null);
     let exitFade: Animation | undefined;
     try {
+      let target = selection;
+      if (!target) {
+        const video = await resolveTrackModeVersion(entry.track, 'video');
+        const current = usePlayer.getState();
+        if (current.queue[current.index]?.entryId !== entry.entryId) return;
+        if (!video) {
+          setSwitchError('No official video is available for this track.');
+          return;
+        }
+        target = { entry: entry.entryId, poster: entry.track, video };
+        setPair(target);
+      }
       if (!next && frameReady && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
         exitFade = pictureLayer.current?.animate([{ opacity: 1 }, { opacity: 0 }], {
           duration: 220, easing: 'ease-out', fill: 'forwards',
         });
         await exitFade?.finished;
       }
-      const switched = await playVersion(entry, next ? selection.video : selection.poster);
+      const switched = await playVersion(entry, next ? target.video : target.poster);
       const state = usePlayer.getState();
       if (switched && state.queue[state.index]?.entryId === entry.entryId) setWatching(next);
     } catch {
@@ -316,6 +323,7 @@ export function FullScreenPlayer() {
 
   if (!nowPlaying) return null;
   const { videoId, title, artist } = nowPlaying;
+  const sleeve = poster?.thumbnail ?? nowPlaying.artworkUrl;
   const album = track?.album ?? null;
   // With a right-hand column; on narrow windows the video stays visible cleanly above lyrics/queue.
   const column = showLyrics || showQueue;
@@ -332,7 +340,7 @@ export function FullScreenPlayer() {
       data-full-screen
       data-paused={!playing || undefined}
     >
-      <MeshBackdrop artworkUrl={nowPlaying.artworkUrl} playing={playing} />
+      <MeshBackdrop artworkUrl={sleeve} playing={playing} />
 
       {/* Subtle top scrim keeps close and fullscreen chrome legible over mobile top-docked artwork when a column is open */}
       <div
@@ -385,7 +393,7 @@ export function FullScreenPlayer() {
             }
           >
             <div aria-hidden="true" className={animatePoster ? "poster-drift absolute inset-0" : "absolute inset-0"} style={{ animationPlayState: playing ? "running" : "paused" }}>
-            {nowPlaying.artworkUrl ? (
+            {sleeve ? (
               <>
                 <div
                   className={`pointer-events-none absolute inset-0 -z-1 translate-y-2 scale-96 blur-[24px] saturate-200 opacity-35${
@@ -393,12 +401,12 @@ export function FullScreenPlayer() {
                   }`}
                 >
                   <HeroPoster
-                    src={sizedArtwork(nowPlaying.artworkUrl, 60)}
+                    src={sizedArtwork(sleeve, 60)}
                     className={artworkLayer}
                   />
                 </div>
                 <HeroPoster
-                  src={heroArtwork(nowPlaying.artworkUrl, 7680)}
+                  src={heroArtwork(sleeve, 7680)}
                   className={artworkLayer}
                 />
               </>
@@ -453,7 +461,7 @@ export function FullScreenPlayer() {
               className="grid size-8 flex-none place-items-center rounded-full bg-quinary text-primary hover:bg-quaternary"
               size={18}
             />
-            {selection && (
+            {entry && (
               <button
                 type="button"
                 aria-label="Official video"

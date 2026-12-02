@@ -571,7 +571,7 @@ const languageLabels = /\b(english|spanish|french|german|italian|portuguese|hind
 const genreLabels = /\b(k-pop|j-pop|hip[ -]hop|pop|rock|jazz|metal|rap|country|classical|reggae|edm|folk|soul|blues|afrobeats|reggaeton|r&b)\b/gi;
 
 function labels(text: string, pattern: RegExp): Set<string> {
-  return new Set((text.toLowerCase().match(pattern) ?? []).map(tag => tag.replace('hip hop', 'hip-hop')));
+  return new Set((text.toLowerCase().replace(/\bbollywood\b/g, 'hindi').match(pattern) ?? []).map(tag => tag.replace('hip hop', 'hip-hop')));
 }
 
 function trackLabels(context: string, title: string, pattern: RegExp) {
@@ -610,8 +610,16 @@ function listeningPreferences(profile: TasteProfileData, pattern: RegExp, now: n
 export function moodSourceLanguages(profile: TasteProfileData, now: number): string {
   const weights = listeningPreferences(profile, languageLabels, now);
   const strongest = Math.max(0, ...weights.values());
-  return [...weights].filter(([, weight]) => weight >= Math.min(2, strongest * 0.3))
+  if (!strongest) return 'english';
+  return [...weights].filter(([, weight]) => weight >= strongest * 0.5)
     .sort((a, b) => b[1] - a[1]).map(([tag]) => tag).join(',');
+}
+
+export function matchesMoodLanguage(title: string, context: string, languages: string[], requireLabel: boolean): boolean {
+  const tags = trackLabels(context, title, languageLabels);
+  if (tags.size) return [...tags].every(tag => languages.includes(tag));
+  if (languages.length === 1 && languages[0] === 'english' && /[\u0900-\u097f]/u.test(title)) return false;
+  return !requireLabel;
 }
 
 // One incidental play should not open a strongly established language mix to a new catalogue.

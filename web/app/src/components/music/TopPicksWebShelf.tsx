@@ -485,7 +485,7 @@ export function TopPicksWebShelf({
         accentTo: featuredMood.accentTo,
         mood: featuredMood,
       },
-      run: () => playMoodStation(featuredMood),
+      run: async () => { await playMoodStation(featuredMood); },
     },
     {
       model: {

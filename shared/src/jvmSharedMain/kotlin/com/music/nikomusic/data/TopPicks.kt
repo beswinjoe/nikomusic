@@ -620,12 +620,15 @@ object TopPicks {
     private suspend fun moodQueue(pick: TopPick): Result<List<Song>> = coroutineScope {
         val mood = pick.mood ?: return@coroutineScope Result.failure(IllegalStateException("mood card without a mood"))
         val profile = latestProfile
+        val languages = RecommendationEngine.moodLanguages(profile, System.currentTimeMillis())
+        fun sourceMatches(title: String, subtitle: String) =
+            RecommendationEngine.matchesMoodLanguage(title, "$title $subtitle", languages, requireLabel = true)
         val shelves = YtMusicRepository.moodGenreShelves(TopPickMood.CATEGORY_BROWSE_ID, mood.params)
             .getOrElse { emptyList() }
         val chosen = RecommendationEngine.selectMoodPlaylists(
-            shelves = shelves,
+            shelves = shelves.map { shelf -> shelf.copy(items = shelf.items.filter { sourceMatches(it.title, it.subtitle) }) },
             mood = mood,
-            hints = pick.hints,
+            hints = languages.toList(),
             profile = profile,
             limit = MOOD_PLAYLISTS,
         )
@@ -654,9 +657,10 @@ object TopPicks {
         // Graceful fallback when YTM category shelves return too few songs
         if (candidates.size < MIN_FILTERED_QUEUE) {
             val rule = RecommendationEngine.ruleFor(mood)
-            for (query in rule.fallbackSearchQueries) {
+            val queries = listOf(mood.name.replace('_', ' ') + " songs playlist") + rule.fallbackSearchQueries
+            for (query in queries.flatMap { query -> languages.map { "$it $query" } }) {
                 val hits = YtMusicRepository.search(query, SearchFilter.PLAYLISTS).getOrNull().orEmpty()
-                val plItem = hits.filterIsInstance<SearchResult.Browse>().firstOrNull()?.item
+                val plItem = hits.filterIsInstance<SearchResult.Browse>().map { it.item }.firstOrNull { sourceMatches(it.title, it.subtitle) }
                 if (plItem != null) {
                     val pid = plItem.browseId.removePrefix("VL")
                     val tracks = YtMusicRepository.playlistAsAudio(pid).getOrNull()?.takeIf { it.isNotEmpty() }
@@ -676,7 +680,9 @@ object TopPicks {
 
         val openers = recentMoodOpeners[mood].orEmpty()
         val ranked = RecommendationEngine.rankTracks(
-            candidates = candidates,
+            candidates = candidates.filter { RecommendationEngine.matchesMoodLanguage(
+                it.song.title, it.song.albumName.orEmpty(), languages, requireLabel = false,
+            ) },
             profile = profile,
             mode = RecommendationEngine.RankingMode.MOOD,
             mood = mood,

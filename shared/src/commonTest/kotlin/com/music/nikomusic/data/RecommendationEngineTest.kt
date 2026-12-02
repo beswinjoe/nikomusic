@@ -42,6 +42,16 @@ class RecommendationEngineTest {
     }
 
     @Test
+    fun englishMoodRequiresLanguageEvidenceFromTheSource() {
+        val languages = RecommendationEngine.moodLanguages(RecommendationEngine.ListenerProfile(), 0)
+        assertEquals(setOf("english"), languages)
+        assertTrue(RecommendationEngine.matchesMoodLanguage("English Love", "English Love", languages, true))
+        assertFalse(RecommendationEngine.matchesMoodLanguage("Love", "Bollywood", languages, true))
+        assertFalse(RecommendationEngine.matchesMoodLanguage("Love", "Regional charts", languages, true))
+        assertFalse(RecommendationEngine.matchesMoodLanguage("प्यार", "", languages, false))
+    }
+
+    @Test
     fun tenCoreMoodsCoverAllRequestedCategories() {
         val core = TopPickMood.CORE_MOODS
         assertEquals(10, core.size)
