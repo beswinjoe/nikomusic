@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Downloads · Niko Music</title>
+<style>
+:root { color-scheme: light dark; font: 1rem system-ui; }
+body { max-width: 42rem; margin: 3rem auto; padding: 0 1rem; }
+ul { padding: 0; }
+li { display: flex; align-items: center; gap: 1rem; padding: .65rem 0; border-bottom: 1px solid GrayText; }
+button { font: inherit; cursor: pointer; }
+li button:first-child { flex: 1; border: 0; background: transparent; color: inherit; text-align: left; }
+audio { width: 100%; }
+a { color: inherit; }
+</style>
+<a href="/home">Back to Niko Music</a><h1>Downloads</h1><p id="status" role="status"></p><audio controls></audio><ul></ul>
+<script type="module">
+const audio = document.querySelector('audio');
+const list = document.querySelector('ul');
+const status = document.querySelector('#status');
+let current, objectUrl, selection = 0, tracks = [];
+try {
+  const cache = await caches.open('niko-offline-audio-v1');
+  async function play(track) {
+    const attempt = ++selection;
+    try {
+      const response = await cache.match(track.key);
+      if (!response) throw Error();
+      const blob = await response.blob();
+      if (attempt !== selection) return;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      current = track;
+      objectUrl = URL.createObjectURL(blob);
+      audio.src = objectUrl;
+      await audio.play();
+      if (attempt === selection) status.textContent = track.name;
+    } catch {
+      if (attempt === selection) status.textContent = 'This download could not be played.';
+    }
+  }
+  for (const key of await cache.keys()) {
+    const response = await cache.match(key);
+    if (!response) continue;
+    const track = {key, name:decodeURIComponent(response.headers.get('X-Niko-Track') || '')};
+    tracks.push(track);
+    const row = document.createElement('li');
+    const button = document.createElement('button');
+    button.textContent = track.name;
+    button.onclick = () => play(track);
+    const remove = document.createElement('button');
+    remove.textContent = 'Remove';
+    remove.onclick = async () => {
+      if (!await cache.delete(key)) return;
+      ++selection;
+      if (current === track) {
+        audio.pause(); audio.removeAttribute('src'); audio.load();
+        URL.revokeObjectURL(objectUrl); current = null;
+        status.textContent = '';
+      }
+      tracks = tracks.filter(item => item !== track);
+      row.remove();
+      if (!tracks.length) status.textContent = 'No downloaded songs.';
+    };
+    row.append(button, remove);
+    list.append(row);
+  }
+  if (!tracks.length) status.textContent = 'No downloaded songs.';
+  audio.onended = () => {
+    const next = tracks[tracks.indexOf(current) + 1];
+    if (next) play(next);
+  };
+} catch { status.textContent = 'Browser storage is unavailable.'; }
+</script></html>

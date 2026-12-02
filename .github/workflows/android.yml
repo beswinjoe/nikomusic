@@ -1,0 +1,89 @@
+name: Android Release APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: android-production-release
+  cancel-in-progress: false
+
+jobs:
+  build-dev-update:
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout Repository
+      uses: actions/checkout@v4
+
+    - name: Set up JDK 17
+      uses: actions/setup-java@v4
+      with:
+        java-version: '17'
+        distribution: 'temurin'
+        cache: gradle
+
+    - name: Setup Secrets (Keystore & local.properties)
+      run: |
+        echo "LASTFM_API_KEY=${{ secrets.LASTFM_API_KEY }}" > local.properties
+        echo "LASTFM_SECRET=${{ secrets.LASTFM_SECRET }}" >> local.properties
+        echo "LISTEN_TOGETHER_SERVER=${{ secrets.LISTEN_TOGETHER_SERVER }}" >> local.properties
+        echo "ADDON_AUTH_SERVER=${{ vars.ADDON_AUTH_SERVER }}" >> local.properties
+        echo "PRESENCE_ENDPOINT=${{ vars.PRESENCE_ENDPOINT }}" >> local.properties
+        echo "GITHUB_REPOSITORY=${{ github.repository }}" >> local.properties
+        echo "WEBSITE_URL=${{ vars.WEBSITE_URL }}" >> local.properties
+        echo "COMMUNITY_URL=${{ vars.COMMUNITY_URL }}" >> local.properties
+        echo "JAM_INVITE_ORIGIN=${{ vars.JAM_INVITE_ORIGIN }}" >> local.properties
+
+    - name: Restore the existing dev signing identity
+      env:
+        DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+      run: |
+        test -n "$DEBUG_KEYSTORE_BASE64" || { echo "Missing DEBUG_KEYSTORE_BASE64"; exit 1; }
+        umask 077
+        printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/niko-original.jks"
+        actual=$(keytool -exportcert -keystore "$RUNNER_TEMP/niko-original.jks" -storepass android -alias androiddebugkey | sha256sum | cut -d ' ' -f1)
+        test "$actual" = 23850456eb2799f6d23b0e7b91b88ad5e336d7e71b64ed14394ea4f1a2acbb26
+
+    - name: Grant execute permission for gradlew
+      run: chmod +x gradlew
+
+    - name: Build Signed Dev Update APK
+      run: ./gradlew testDevDebugUnitTest assembleDevDebug -PandroidReleaseRun="$GITHUB_RUN_NUMBER"
+
+    - name: Publish the signed phone update
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        cd app/build/outputs/apk/dev/debug
+        metadata=output-metadata.json
+        version=$(jq -er '.elements[] | select(.type == "UNIVERSAL") | .versionName' "$metadata")
+        apk=$(jq -er '.elements[] | select(.type == "UNIVERSAL") | .outputFile' "$metadata")
+        tag="v$version"
+        asset="NikoMusicDev-universal.apk"
+        verifier=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+        "$verifier" sign --ks "$RUNNER_TEMP/niko-original.jks" --ks-key-alias androiddebugkey --ks-pass pass:android --key-pass pass:android --out "$asset" "$apk"
+        actual=$("$verifier" verify --print-certs "$asset" | awk '/Signer #1 certificate SHA-256 digest:/ {print $NF}')
+        test "$actual" = 23850456eb2799f6d23b0e7b91b88ad5e336d7e71b64ed14394ea4f1a2acbb26
+        # The AutoMix downloader also reads model assets from releases/latest.
+        assets=("$asset")
+        previous=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' | sed -n '1p')
+        if [[ -n "$previous" ]]; then
+          if [[ "$previous" == "$tag" ]]; then exit 0; fi
+          if [[ "$(printf '%s\n' "$previous" "$tag" | sort -V | tail -1)" != "$tag" ]]; then
+            echo "A newer release already exists"
+            exit 0
+          fi
+          models=$(gh release view "$previous" --json assets --jq '.assets[].name | select(startswith("model_"))')
+          while IFS= read -r model; do
+            [[ -n "$model" ]] || continue
+            gh release download "$previous" --pattern "$model"
+            assets+=("$model")
+          done <<< "$models"
+        fi
+        gh release create "$tag" "${assets[@]}" --target "$GITHUB_SHA" --title "Niko Music $version" --generate-notes --latest
