@@ -159,6 +159,14 @@ describe('Mood Discovery & Recommendation Engine (Web)', () => {
     expect(discovery.map((t) => t.videoId)).toEqual(['unheard']);
   });
 
+  it('keeps a mix empty when every candidate is a lyric upload', () => {
+    const candidates = [
+      { track: track('one', 'Song (Official Lyrics)', 'Original Artist') },
+      { track: track('two', 'Song', '7clouds') },
+    ];
+    expect(rankTracks(candidates, getTasteProfile(), { mode: 'supermix' })).toEqual([]);
+  });
+
   it('de-duplicates audio and official video versions and differentiates home shelves', () => {
     const now = 1_700_000_000_000;
     recordTrackPlay({ videoId: 'vRecent', title: 'Morning Song', artist: 'Artist One', playedSec: 180, durationSec: 200 }, now);

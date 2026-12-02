@@ -1317,6 +1317,9 @@ object InnertubeParser {
                 .o("musicPlayButtonRenderer").o("playNavigationEndpoint").o("watchEndpoint"))
             .o("watchEndpointMusicSupportedConfigs")
             .o("watchEndpointMusicConfig").s("musicVideoType")
+            ?: a("flexColumns")?.firstOrNull().o("musicResponsiveListItemFlexColumnRenderer")
+                .o("text").a("runs")?.firstOrNull().o("navigationEndpoint").o("watchEndpoint")
+                .o("watchEndpointMusicSupportedConfigs").o("watchEndpointMusicConfig").s("musicVideoType")
 
     private const val MUSIC_VIDEO_TYPE_ATV = "MUSIC_VIDEO_TYPE_ATV"
     private const val MUSIC_VIDEO_TYPE_OMV = "MUSIC_VIDEO_TYPE_OMV"

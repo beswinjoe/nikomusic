@@ -379,7 +379,7 @@ export async function createPlaylist(
  * endpoint with its type, ATV for the song and OMV/UGC for videos. (A radio
  * seeded on a video id is all videos; one seeded on a song is mostly songs.)
  */
-function musicVideoTypeOf(item: YTNodes.PlaylistPanelVideo): string | undefined {
+function musicVideoTypeOf(item: YTNodes.PlaylistPanelVideo | YTNodes.MusicResponsiveListItem): string | undefined {
   return (item.endpoint?.payload as { watchEndpointMusicSupportedConfigs?: { watchEndpointMusicConfig?: { musicVideoType?: string } } } | undefined)
     ?.watchEndpointMusicSupportedConfigs?.watchEndpointMusicConfig?.musicVideoType;
 }
@@ -391,7 +391,7 @@ function isMusicVideo(item: YTNodes.PlaylistPanelVideo): boolean {
 
 const NON_ORIGINAL_CHANNEL_OR_TITLE =
   /\b(?:7clouds|shadow\s*music|koala\s*kontrol|taz\s*network|vibe\s*music|syrebralvibes|uniq\s*vibes|aura\s*melodic|chill\s*only|cloudkid|xefox|nightblue|wave\s*music|latin\s*hype|rap\s*city|trap\s*nation|bass\s*nation|lyrics?\s*hub|polar\s*records)\b/i;
-const FAN_UPLOAD_KEYWORDS = /\b(?:lyric(?:s|al)?\s*video|lyrics\s+video|fan\s*made|sped\s*up|slowed(?:\s*\+\s*reverb)?|nightcore|8d\s*audio|karaoke|tribute)\b/i;
+const FAN_UPLOAD_KEYWORDS = /\b(?:lyric(?:s|al)?\s*video|lyrics\s+video|(?:official\s+)?lyrics(?=\s*[\])]|\s*$)|fan\s*made|sped\s*up|slowed(?:\s*\+\s*reverb)?|nightcore|8d\s*audio|karaoke|tribute)\b/i;
 
 export function isThirdPartyUpload(track: Pick<Track, 'title' | 'artists'>): boolean {
   const names = track.artists.map((a) => a.name).join(' ');
@@ -710,35 +710,51 @@ export async function resolveTrackModeVersion(track: Track, target: 'video' | 'a
           if (merged.videoId !== track.videoId) versionPairCache.set(`${merged.videoId}:audio`, track);
           return merged;
         }
-        // Track has no authentic paired Official Music Video — do NOT fall back to 7clouds / YouTube search
-        originalVideoCutCache.set(track.videoId, false);
-        versionPairCache.set(cacheKey, null);
-        return null;
-      }
-
-      const paired = panelCandidate(row, false);
-      if (paired && !paired.isVideo) {
-        videoCutFlagCache.set(paired.track.videoId, false);
-        const merged: Track = {
-          ...paired.track,
-          title: paired.track.title || track.title,
-          artists: paired.track.artists.length ? paired.track.artists : track.artists,
-          album: paired.track.album ?? track.album,
-        };
-        versionPairCache.set(cacheKey, merged);
-        if (isKnownVideoCut(track.videoId) && originalVideoCutCache.get(track.videoId) === true) {
-          versionPairCache.set(`${merged.videoId}:video`, track);
+      } else {
+        const paired = panelCandidate(row, false);
+        if (paired && !paired.isVideo) {
+          videoCutFlagCache.set(paired.track.videoId, false);
+          const merged: Track = {
+            ...paired.track,
+            title: paired.track.title || track.title,
+            artists: paired.track.artists.length ? paired.track.artists : track.artists,
+            album: paired.track.album ?? track.album,
+          };
+          versionPairCache.set(cacheKey, merged);
+          if (isKnownVideoCut(track.videoId) && originalVideoCutCache.get(track.videoId) === true) {
+            versionPairCache.set(`${merged.videoId}:video`, track);
+          }
+          return merged;
         }
-        return merged;
       }
     }
   } catch {
-    if (target === 'video') return null;
+    // The catalogue search can still resolve a recording when the queue is unavailable.
   }
 
   if (target === 'video') {
-    originalVideoCutCache.set(track.videoId, false);
-    versionPairCache.set(cacheKey, null);
+    const terms = cleanSongSearchTerms(track.title, track.artists[0]?.name ?? '');
+    if (!terms.title || !terms.artist) return null;
+    const result = await yt.music.search(terms.title + ' ' + terms.artist, { type: 'video' });
+    const shelf = result.videos ?? result.contents?.find((item) => item.type === 'MusicShelf');
+    for (const row of (shelf as { contents?: YTNodes.MusicResponsiveListItem[] } | undefined)?.contents ?? []) {
+      const run = row.flex_columns?.[0]?.title.runs?.[0];
+      const payload = run && 'endpoint' in run ? run.endpoint?.payload : undefined;
+      const candidate = mapPlaylistTracks([{ ...row, id: row.id || payload?.videoId, type: row.type }])[0];
+      if (!candidate || !isOriginalOfficialVideoCandidate({
+        title: candidate.title, artists: candidate.artists.map(a => a.name).join(', '),
+        musicVideoType: musicVideoTypeOf(row) ?? payload?.watchEndpointMusicSupportedConfigs?.watchEndpointMusicConfig?.musicVideoType,
+      })) continue;
+      if (!candidate.artists.some(a => track.artists.some(b => isExactArtistMatch(a.name, b.name)))) continue;
+      const title = normMatchText(candidate.title);
+      if (!title || (title !== normMatchText(terms.title) &&
+          title !== normMatchText(terms.artist + ' - ' + terms.title).replace(/\s+/g, ' '))) continue;
+      versionPairCache.set(cacheKey, candidate);
+      versionPairCache.set(candidate.videoId + ':audio', track);
+      videoCutFlagCache.set(candidate.videoId, true);
+      originalVideoCutCache.set(track.videoId, true);
+      return candidate;
+    }
     return null;
   }
 

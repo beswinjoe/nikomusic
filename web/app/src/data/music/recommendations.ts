@@ -561,7 +561,7 @@ function mulberry32(seed: number): () => number {
 }
 
 const FAN_REUPLOAD_NOISE =
-  /\b(?:7clouds|shadow\s*music|koala\s*kontrol|taz\s*network|vibe\s*music|syrebralvibes|uniq\s*vibes|aura\s*melodic|chill\s*only|cloudkid|xefox|nightblue|wave\s*music|latin\s*hype|rap\s*city|trap\s*nation|bass\s*nation|lyrics?\s*hub|lyric(?:s|al)?\s*video|lyrics\s+video|fan\s*made|sped\s*up|slowed(?:\s*\+\s*reverb)?|nightcore|8d\s*audio)\b/i;
+  /\b(?:7clouds|shadow\s*music|koala\s*kontrol|taz\s*network|vibe\s*music|syrebralvibes|uniq\s*vibes|aura\s*melodic|chill\s*only|cloudkid|xefox|nightblue|wave\s*music|latin\s*hype|rap\s*city|trap\s*nation|bass\s*nation|lyrics?\s*hub|lyric(?:s|al)?\s*video|lyrics\s+video|(?:official\s+)?lyrics(?=\s*[\])]|\s*$)|fan\s*made|sped\s*up|slowed(?:\s*\+\s*reverb)?|nightcore|8d\s*audio)\b/i;
 
 export function isFanReuploadTrack(title: string, artist: string): boolean {
   return FAN_REUPLOAD_NOISE.test(artist) || FAN_REUPLOAD_NOISE.test(title);
@@ -772,14 +772,6 @@ export function rankTracks(
     const key = trackRecordingKey(c.track);
     if (!deduped.has(key)) deduped.set(key, c);
   }
-  if (!deduped.size) {
-    for (const c of candidates) {
-      if (!c.track.videoId || !c.track.title || c.track.unavailable) continue;
-      const key = trackRecordingKey(c.track);
-      if (!deduped.has(key)) deduped.set(key, c);
-    }
-  }
-
   const threeHoursMs = 3 * 3_600_000;
   const twentyFourHoursMs = 24 * 3_600_000;
 

@@ -558,12 +558,11 @@ object RecommendationEngine {
             val primaryGenreKey: String,
         )
 
-        val hasStudioCandidates = candidates.any { !it.song.isThirdPartyUpload() }
         val deduped = linkedMapOf<String, TrackCandidate>()
         for (candidate in candidates) {
             val s = candidate.song
             if (s.videoId.isBlank() || s.title.isBlank()) continue
-            if (hasStudioCandidates && s.isThirdPartyUpload()) continue
+            if (s.isThirdPartyUpload() || (s.isVideo && !s.isOfficialMusicVideo)) continue
             if (s.videoId in profile.dislikedTrackIds || s.videoId in profile.hiddenTrackIds) continue
             val key = recordingKey(s.title, s.artist).takeIf { it != "::" } ?: s.videoId
             val existing = deduped[key]

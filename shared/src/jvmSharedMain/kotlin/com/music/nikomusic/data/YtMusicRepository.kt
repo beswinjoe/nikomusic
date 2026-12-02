@@ -485,10 +485,19 @@ object YtMusicRepository {
      * falls back to generic video search (which picks third-party 7clouds/lyric uploads).
      */
     suspend fun resolveVideo(song: Song): Song? {
-        if (song.isVideo) return null
+        if (song.isOriginalVideoCandidate()) return song
         videoVersionCache[song.videoId]?.let { return it.orElse(null) }
         officialVersion(song, wantAudio = false)?.takeIf { it.isOriginalVideoCandidate() }?.let { video ->
             videoVersionCache[song.videoId] = Optional.of(video)
+            return video
+        }
+        val target = TrackMatcher.targetOf(song)
+        val candidates = search("${song.title} ${song.artist}", SearchFilter.VIDEOS)
+            .getOrNull().orEmpty().filterIsInstance<SearchResult.Track>()
+            .map { it.song }.filter { it.isOriginalVideoCandidate() }
+        TrackMatcher.bestOfficialAudioForVideo(candidates, target)?.let { video ->
+            videoVersionCache[song.videoId] = Optional.of(video)
+            audioVersionCache[video.videoId] = song
             return video
         }
         Log.d(TAG, "video switch: no authentic original music video paired for '${song.title}'")
@@ -514,7 +523,6 @@ object YtMusicRepository {
             Log.w(TAG, "version pair lookup failed for '${song.title}': ${e.message}")
             return null
         } ?: run {
-            if (!wantAudio && Innertube.cookie != null) videoVersionCache.putIfAbsent(song.videoId, Optional.empty())
             Log.d(TAG, "version pair: YouTube pairs nothing with '${song.title}'")
             return null
         }

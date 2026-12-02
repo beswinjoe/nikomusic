@@ -557,7 +557,7 @@ private val THIRD_PARTY_UPLOAD_CHANNEL_OR_TITLE = Regex(
     RegexOption.IGNORE_CASE,
 )
 private val FAN_VIDEO_KEYWORDS = Regex(
-    """\b(?:lyric(?:s|al)?\s*video|lyrics\s+video|fan\s*made|sped\s*up|slowed(?:\s*\+\s*reverb)?|nightcore|8d\s*audio|karaoke|tribute)\b""",
+    """\b(?:lyric(?:s|al)?\s*video|lyrics\s+video|(?:official\s+)?lyrics(?=\s*[\])]|\s*$)|fan\s*made|sped\s*up|slowed(?:\s*\+\s*reverb)?|nightcore|8d\s*audio|karaoke|tribute)\b""",
     RegexOption.IGNORE_CASE,
 )
 
