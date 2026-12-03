@@ -34,8 +34,8 @@ class TopPicksRecommendationTest {
         TopPicks.noteTrackSkipped("skip-vid-123")
         val ranked = RecommendationEngine.rankTracks(
             candidates = listOf(
-                RecommendationEngine.TrackCandidate(Song("skip-vid-123", "Bad", "Art", null)),
-                RecommendationEngine.TrackCandidate(Song("good-vid-456", "Good", "Art 2", null)),
+                RecommendationEngine.TrackCandidate(Song("skip-vid-123", "Bad", "Art", null, isCatalogueSong = true)),
+                RecommendationEngine.TrackCandidate(Song("good-vid-456", "Good", "Art 2", null, isCatalogueSong = true)),
             ),
             profile = RecommendationEngine.ListenerProfile(
                 tracks = mapOf(
