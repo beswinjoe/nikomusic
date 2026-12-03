@@ -1,4 +1,4 @@
-import { Maximize, Minimize, Video, X } from 'lucide-react';
+import { Maximize, Minimize, X } from 'lucide-react';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useLocation } from 'react-router';
 import {
@@ -20,11 +20,7 @@ import { albumHref } from '@/components/music/links';
 import { MotionArtwork } from '@/components/music/MotionArtwork';
 import { useMotionAllowed, useTrackMotion } from '@/data/apple/motionArt';
 import { artworkFallbackUrl, heroArtwork, sizedArtwork } from '@/lib/artwork';
-import { currentPictureDeck, playVersion, usePlayer } from '@/state/player';
-import { resolveTrackModeVersion } from '@/data/music/api';
-import type { Track } from '@/data/music/types';
-import { VideoSurface } from '@/components/music/VideoSurface';
-import { useHasVideo, useVideo } from '@/state/video';
+import { usePlayer } from '@/state/player';
 import { useUi } from '@/state/ui';
 import { Credits, PageLink, pageLink } from './Lcd';
 import { LyricsPanel } from './LyricsPanel';
@@ -196,79 +192,9 @@ export function FullScreenPlayer() {
     const entry = s.queue[s.index]?.track;
     return entry && entry.videoId === s.nowPlaying?.videoId ? entry : null;
   });
-  const entry = usePlayer(s => s.queue[s.index]);
-  const deckIndex = usePlayer(s => s.deck);
-  const ready = usePlayer(s => s.status === 'playing' || s.status === 'paused' || s.status === 'buffering');
-  const mixing = usePlayer(s => s.mixing);
-  const [pair, setPair] = useState<{ entry: string; poster: Track; video: Track } | null>(null);
-  const [watching, setWatching] = useState(false);
-  const [pending, setPending] = useState(false);
-  const pictureLayer = useRef<HTMLDivElement>(null);
-  const [switchError, setSwitchError] = useState<string | null>(null);
-  const selection = pair?.entry === entry?.entryId ? pair : null;
-  const showing = !!selection && watching && selection.video.videoId === track?.videoId;
-  const frameReady = useHasVideo(track?.videoId);
-  const failed = useVideo(s => !!track && !!s.unavailableIds[track.videoId]);
-  useEffect(() => {
-    setWatching(false);
-    setPair(null);
-    setSwitchError(null);
-    // An intentional version switch keeps this queue entry and its original poster track.
-  }, [entry?.entryId]);
-  useEffect(() => {
-    if (!showing || !track || !ready || mixing) return;
-    const deck = currentPictureDeck(track.videoId);
-    if (!deck) return;
-    let cancelled = false;
-    let stop: (() => void) | undefined;
-    void import('@/playback/youtube/videoDeck').then(({ followVideo, stopVideo }) => {
-      if (!cancelled) {
-        followVideo(deck.engine, deck.audio);
-        stop = stopVideo;
-      }
-    });
-    return () => { cancelled = true; stop?.(); };
-  }, [showing, track, ready, mixing, deckIndex]);
-  async function togglePicture() {
-    if (!entry || pending || mixing) return;
-    setPending(true);
-    const next = !watching;
-    setSwitchError(null);
-    let exitFade: Animation | undefined;
-    try {
-      let target = selection;
-      if (!target) {
-        const video = await resolveTrackModeVersion(entry.track, 'video');
-        const current = usePlayer.getState();
-        if (current.queue[current.index]?.entryId !== entry.entryId) return;
-        if (!video) {
-          setSwitchError('No official video is available for this track.');
-          return;
-        }
-        target = { entry: entry.entryId, poster: entry.track, video };
-        setPair(target);
-      }
-      if (!next && frameReady && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        exitFade = pictureLayer.current?.animate([{ opacity: 1 }, { opacity: 0 }], {
-          duration: 220, easing: 'ease-out', fill: 'forwards',
-        });
-        await exitFade?.finished;
-      }
-      const switched = await playVersion(entry, next ? target.video : target.poster);
-      const state = usePlayer.getState();
-      if (switched && state.queue[state.index]?.entryId === entry.entryId) setWatching(next);
-    } catch {
-      const state = usePlayer.getState();
-      if (state.queue[state.index]?.entryId === entry.entryId) setSwitchError('Couldn’t switch playback mode.');
-    } finally {
-      exitFade?.cancel();
-      setPending(false);
-    }
-  }
   // Apple's animated sleeve over the cover, as the phone's now-playing shows it.
   const animatePoster = useMotionAllowed();
-  const poster = selection?.poster;
-  const motion = useTrackMotion(poster?.title ?? nowPlaying?.title, poster?.artists.map(a => a.name).join(', ') || nowPlaying?.artist, poster?.album?.name ?? track?.album?.name);
+  const motion = useTrackMotion(nowPlaying?.title, nowPlaying?.artist, track?.album?.name);
   const { pathname } = useLocation();
   const openedAt = useRef(pathname);
   const playing = usePlayer((s) => s.status === 'playing' || s.status === 'buffering');
@@ -323,7 +249,7 @@ export function FullScreenPlayer() {
 
   if (!nowPlaying) return null;
   const { videoId, title, artist } = nowPlaying;
-  const sleeve = poster?.thumbnail ?? nowPlaying.artworkUrl;
+  const sleeve = nowPlaying.artworkUrl;
   const album = track?.album ?? null;
   // With a right-hand column; on narrow windows the video stays visible cleanly above lyrics/queue.
   const column = showLyrics || showQueue;
@@ -406,22 +332,21 @@ export function FullScreenPlayer() {
                   />
                 </div>
                 <HeroPoster
-                  src={heroArtwork(sleeve, 7680)}
+                  src={heroArtwork(sleeve, 3840)}
                   className={artworkLayer}
                 />
               </>
             ) : <img className="size-full object-contain p-[20%]" src="/favicon.svg" alt="" />}
             </div>
             {/* Apple's motion artwork, cleanly layered above the poster. */}
-            {motion && (
+            {animatePoster && motion && (
               <MotionArtwork
                 key={motion.url}
                 motion={motion}
                 className="absolute inset-0 size-full object-cover opacity-0 transition-opacity duration-600 ease-out data-ready:opacity-100"
-                playing={playing && !(showing && frameReady && !pending)}
+                playing={playing}
               />
             )}
-            {showing && !failed && <div ref={pictureLayer} className="absolute inset-0"><VideoSurface className={`absolute inset-0 transition-opacity duration-500 ease-out motion-reduce:transition-none ${frameReady ? 'opacity-100' : 'opacity-0'}`} /></div>}
           </div>
 
           <div className="relative z-1 mt-[clamp(16px,2.8vh,26px)] flex items-center gap-3 max-md:mt-3.5">
@@ -461,20 +386,6 @@ export function FullScreenPlayer() {
               className="grid size-8 flex-none place-items-center rounded-full bg-quinary text-primary hover:bg-quaternary"
               size={18}
             />
-            {entry && (
-              <button
-                type="button"
-                aria-label="Official video"
-                aria-pressed={watching}
-                aria-busy={pending}
-                title={watching ? 'Return to motion poster' : 'Watch official video'}
-                disabled={pending || mixing}
-                className="grid size-9 flex-none place-items-center rounded-full bg-quinary text-primary transition-colors hover:bg-quaternary aria-pressed:bg-primary aria-pressed:text-background disabled:opacity-50"
-                onClick={() => void togglePicture()}
-              >
-                <Video size={18} aria-hidden="true" />
-              </button>
-            )}
             {track && (
               <TrackMenu
                 track={track}
@@ -484,8 +395,6 @@ export function FullScreenPlayer() {
             )}
           </div>
 
-          {switchError && <span role="status" className="text-sm text-secondary">{switchError}</span>}
-          {showing && failed && <span role="status" className="text-sm text-secondary">Video unavailable for this track.</span>}
           <Scrubber />
           <Transport />
         </section>

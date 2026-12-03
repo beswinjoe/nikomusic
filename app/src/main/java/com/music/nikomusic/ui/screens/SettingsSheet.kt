@@ -306,7 +306,6 @@ fun SettingsScreen(
     val preferMusicOnly by AppSettings.preferMusicOnly.collectAsStateWithLifecycle()
     val squareVideoThumbnails by AppSettings.squareVideoThumbnails.collectAsStateWithLifecycle()
     val hideRecents by AppSettings.hideRecents.collectAsStateWithLifecycle()
-    val hideHomeVideos by AppSettings.hideHomeVideos.collectAsStateWithLifecycle()
     val hideTopPicks by AppSettings.hideTopPicks.collectAsStateWithLifecycle()
     val hideHomeMoods by AppSettings.hideHomeMoods.collectAsStateWithLifecycle()
     val aiDiscoveryOptIn by AppSettings.aiDiscoveryOptIn.collectAsStateWithLifecycle()
@@ -1052,21 +1051,6 @@ fun SettingsScreen(
                         )
                     },
                     onClick = { AppSettings.setHideRecents(!hideRecents) },
-                )
-            }
-            val hideHomeVideosTitle = stringResource(R.string.hide_home_videos)
-            row(hideHomeVideosTitle, "video", "music video", "feed", "home") {
-                SettingsRow(
-                    icon = SfIcons.VisibilityOff,
-                    title = hideHomeVideosTitle,
-                    subtitle = stringResource(R.string.hide_home_videos_subtitle),
-                    trailing = {
-                        IosSwitch(
-                            checked = hideHomeVideos,
-                            onCheckedChange = AppSettings::setHideHomeVideos,
-                        )
-                    },
-                    onClick = { AppSettings.setHideHomeVideos(!hideHomeVideos) },
                 )
             }
             val hideTopPicksTitle = stringResource(R.string.hide_top_picks)

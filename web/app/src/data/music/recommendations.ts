@@ -768,6 +768,8 @@ export function rankTracks(
   const deduped = new Map<string, ScoredCandidate>();
   for (const c of candidates) {
     if (!c.track.videoId || !c.track.title || c.track.unavailable) continue;
+    if (c.track.catalogueSong === false) continue;
+    if (c.track.catalogueSong !== true && !c.track.album?.id) continue;
     if (isFanReuploadTrack(c.track.title, artistLine(c.track))) continue;
     const key = trackRecordingKey(c.track);
     if (!deduped.has(key)) deduped.set(key, c);

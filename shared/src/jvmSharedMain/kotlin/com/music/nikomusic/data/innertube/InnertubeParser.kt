@@ -786,6 +786,7 @@ object InnertubeParser {
             // episode, whose art is a widescreen still too: it is listened to,
             // and a "video" is dropped from the All tab's results.
             isVideo = !episode && (renderer.musicVideoType() == MUSIC_VIDEO_TYPE_OMV || rowType == "video" || thumbnails.isNotSquare()),
+            isCatalogueSong = renderer.isAudioTrack(),
             isOfficialMusicVideo = renderer.musicVideoType() == MUSIC_VIDEO_TYPE_OMV,
             isExplicit = renderer.hasExplicitBadge(),
             // Extract the "Remove from history" feedback token from the row's menu, if present.
@@ -907,6 +908,7 @@ object InnertubeParser {
             albumId = credits.albumId,
             albumName = credits.albumName,
             isVideo = renderer.musicVideoType() == MUSIC_VIDEO_TYPE_OMV || rowType == "video" || thumbnails.isNotSquare(),
+            isCatalogueSong = renderer.isAudioTrack(),
             isOfficialMusicVideo = renderer.musicVideoType() == MUSIC_VIDEO_TYPE_OMV,
             isExplicit = renderer["subtitleBadges"].hasExplicitBadge(),
         )
@@ -1397,6 +1399,7 @@ object InnertubeParser {
             albumName = credits.albumName,
             // A catalogue track is credited "Artist • Album • Year"; the
             // matching music video is "Artist • 417M views • 2.4M likes".
+            isCatalogueSong = renderer.isAudioTrack(),
             isOfficialMusicVideo = renderer.musicVideoType() == MUSIC_VIDEO_TYPE_OMV,
             isVideo = renderer.musicVideoType() == MUSIC_VIDEO_TYPE_OMV || byline.any { it.contains("views", ignoreCase = true) },
             isExplicit = renderer.hasExplicitBadge(),

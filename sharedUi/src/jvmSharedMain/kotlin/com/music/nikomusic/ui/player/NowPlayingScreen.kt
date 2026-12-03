@@ -18,6 +18,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.snap
 import kotlinx.coroutines.launch
@@ -1482,6 +1486,14 @@ fun NowPlayingScreen(
         label = "artScale",
     )
 
+    val posterScale = if (isPlaying && canvas == null && !lyricsTranslation.reduceMotion && !videoMode) {
+        rememberInfiniteTransition(label = "poster").animateFloat(
+            initialValue = 1f, targetValue = 1.018f,
+            animationSpec = infiniteRepeatable(tween(11000), RepeatMode.Reverse),
+            label = "posterScale",
+        )
+    } else null
+
     val volume = rememberPlayerVolume()
     // Present when you arrive, out of the way once you are actually reading.
     //
@@ -2460,7 +2472,7 @@ fun NowPlayingScreen(
                                     // let go of on the way, as the portrait
                                     // sleeve's are: the cover does neither.
                                     val t = dockT()
-                                    val scale = if (t >= 1f) landscapeArtScale else 1f + (landscapeArtScale - 1f) * t
+                                    val scale = if (t >= 1f) landscapeArtScale * (posterScale?.value ?: 1f) else 1f + (landscapeArtScale - 1f) * t
                                     scaleX = scale
                                     scaleY = scale
                                     translationX = if (t >= 1f) swipeSettle.value else swipeSettle.value * t
@@ -2838,8 +2850,8 @@ fun NowPlayingScreen(
                                     if (heroMode) {
                                         compositingStrategy = CompositingStrategy.Offscreen
                                     } else {
-                                        scaleX = artScale
-                                        scaleY = artScale
+                                        scaleX = artScale * (posterScale?.value ?: 1f)
+                                        scaleY = artScale * (posterScale?.value ?: 1f)
                                         translationX = swipeSettle.value
                                         shadowElevation = 10.dp.toPx()
                                         shape = TileShape
@@ -3592,7 +3604,7 @@ fun NowPlayingScreen(
                         fun bannerShown(): Float = bannerShare() * (1f - p())
                         // The card's paused shrink, let go of as it collapses.
                         // None for a music video: a video doesn't breathe.
-                        fun cardScale(): Float = if (videoMode) 1f else artScale + (1f - artScale) * p()
+                        fun cardScale(): Float = if (videoMode) 1f else (artScale + (1f - artScale) * p()) * (posterScale?.value ?: 1f)
                         fun cardRect(): Rect = with(density) {
                             val side = artSize().roundToPx().toFloat()
                             val square = Rect(

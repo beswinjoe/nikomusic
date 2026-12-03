@@ -562,7 +562,7 @@ object RecommendationEngine {
         for (candidate in candidates) {
             val s = candidate.song
             if (s.videoId.isBlank() || s.title.isBlank()) continue
-            if (s.isThirdPartyUpload() || (s.isVideo && !s.isOfficialMusicVideo)) continue
+            if (s.isVideo || s.isThirdPartyUpload() || (!s.isCatalogueSong && s.albumId.isNullOrBlank())) continue
             if (s.videoId in profile.dislikedTrackIds || s.videoId in profile.hiddenTrackIds) continue
             val key = recordingKey(s.title, s.artist).takeIf { it != "::" } ?: s.videoId
             val existing = deduped[key]

@@ -28,6 +28,7 @@ import {
 function track(videoId: string, title = `Track ${videoId}`, artist = `Artist ${videoId}`, album: string | null = null): Track {
   return {
     videoId,
+    catalogueSong: true,
     title,
     artists: artist.split(/,\s*/).map((name) => ({ name, id: null })),
     album: album ? { name: album, id: null } : null,
@@ -157,6 +158,15 @@ describe('Mood Discovery & Recommendation Engine (Web)', () => {
       { mode: 'discovery', nowMs: now, seed: 7 },
     );
     expect(discovery.map((t) => t.videoId)).toEqual(['unheard']);
+  });
+
+  it('requires catalogue evidence and excludes video cuts from mixes', () => {
+    const candidates = [
+      { track: { ...track('video'), catalogueSong: false, album: { id: 'album', name: 'Album' } } },
+      { track: { ...track('unknown'), catalogueSong: undefined } },
+      { track: track('catalogue') },
+    ];
+    expect(rankTracks(candidates, getTasteProfile(), { mode: 'supermix' }).map(t => t.videoId)).toEqual(['catalogue']);
   });
 
   it('keeps a mix empty when every candidate is a lyric upload', () => {

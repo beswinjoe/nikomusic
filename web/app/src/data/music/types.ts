@@ -56,6 +56,7 @@ export interface Shelf {
 
 /** A song in a track list (album, playlist, artist top songs). */
 export interface Track {
+  catalogueSong?: boolean;
   videoId: string;
   title: string;
   artists: ArtistRef[];

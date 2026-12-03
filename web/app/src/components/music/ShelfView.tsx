@@ -149,7 +149,7 @@ export function ShelfView({ shelf }: { shelf: Shelf }) {
 export function Shelves({ shelves }: { shelves: Shelf[] }) {
   return (
     <>
-      {shelves.map((shelf, i) => (
+      {shelves.map(s => ({ ...s, items: s.items.filter(item => item.kind !== 'video') })).filter(s => s.items.length).map((shelf, i) => (
         <ShelfView key={`${shelf.title}-${i}`} shelf={shelf} />
       ))}
     </>

@@ -27,7 +27,7 @@ import {
 import type { TasteProfileData } from './tasteProfile';
 import type { Track } from './types';
 
-const CACHE_KEY = 'niko:ai-discovery:v1';
+const CACHE_KEY = 'niko:ai-discovery:v2';
 const CACHE_TTL_MS = 4 * 60 * 60_000;
 const BACKEND_TIMEOUT_MS = 5000;
 
@@ -441,6 +441,7 @@ async function expandLocalTasteGraph(
       for (const item of shelf.items.slice(0, 4)) {
         if (item.kind === 'song') {
           push({
+            catalogueSong: true,
             videoId: item.id,
             title: item.title,
             artists: item.artists,

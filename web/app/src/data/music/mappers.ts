@@ -167,6 +167,7 @@ export function mapTrack(node: unknown): Track | null {
     ?.map((c) => text(c.title))
     .find((t) => /\b(plays|views)$/i.test(t));
   return {
+    catalogueSong: n.item_type === 'song',
     videoId: n.id,
     title: n.title ?? '',
     artists: artistsOf(n.artists ?? n.authors),

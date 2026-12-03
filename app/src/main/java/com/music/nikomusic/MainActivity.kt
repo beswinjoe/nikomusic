@@ -899,7 +899,6 @@ private fun NikoMusicApp(
 
     val homeState by viewModel.home.collectAsStateWithLifecycle()
     val hideRecents by AppSettings.hideRecents.collectAsStateWithLifecycle()
-    val hideHomeVideos by AppSettings.hideHomeVideos.collectAsStateWithLifecycle()
     val hideTopPicks by AppSettings.hideTopPicks.collectAsStateWithLifecycle()
     val hideHomeMoods by AppSettings.hideHomeMoods.collectAsStateWithLifecycle()
     val showDailyDiscoveryHome by AppSettings.showDailyDiscoveryHome.collectAsStateWithLifecycle()
@@ -914,12 +913,12 @@ private fun NikoMusicApp(
         }
     }
     // Only what Home draws: Top Picks reads the unfiltered feed from the view model.
-    val visibleHomeState = remember(homeState, hideHomeVideos, hideRecents) {
+    val visibleHomeState = remember(homeState, hideRecents) {
         val loaded = homeState as? UiState.Success
-        if (loaded != null && (hideHomeVideos || hideRecents)) {
+        if (loaded != null) {
             var shelves = loaded.data
             if (hideRecents) shelves = shelves.filterNot { it.title == YtMusicRepository.RECENT_TITLE }
-            if (hideHomeVideos) shelves = shelves.withoutVideos()
+            shelves = shelves.withoutVideos()
             UiState.Success(shelves)
         } else {
             homeState
@@ -2622,83 +2621,6 @@ private fun NikoMusicApp(
         }
     }
 
-    fun togglePlayerVersion(song: Song, versionEffectiveSong: Song) {
-        if (controller?.currentMediaItem?.mediaId != song.videoId || AppSettings.versionAlignmentInProgress.value) return
-        fun versionAlignmentPending(targetId: String): Boolean =
-            AppSettings.smartVersionAlignment.value &&
-                VersionAudioAligner.getCachedOffsetMs(song.videoId, targetId) == null &&
-                YtMusicRepository.versionTimeMap(song.videoId, targetId) == null
-        // A party plays one cut for everyone in it — see
-        // [PlaybackService.smoothSwapCurrentTrackVersion].
-        if (partyState.inParty) {
-            showQueueNotice(versionContext.getString(R.string.version_switch_in_party))
-            return
-        }
-        if (switchingAudioVersion) return
-        val c = controller
-        val original = convertedFromVideo
-        val originalAudio = convertedFromAudio
-        when {
-            c == null -> Unit
-            original != null && (
-                convertedAudioId == song.videoId ||
-                    convertedAudioId == versionEffectiveSong.videoId ||
-                    convertedAudioId == optimisticVersionSong?.videoId
-                ) -> {
-                keepVideoId = original.videoId
-                convertedFromVideo = null
-                convertedAudioId = null
-                if (!versionAlignmentPending(original.videoId)) optimisticVersionSong = original
-                c.swapToVersion(original)
-            }
-            originalAudio != null && (
-                convertedVideoId == song.videoId ||
-                    convertedVideoId == versionEffectiveSong.videoId ||
-                    convertedVideoId == optimisticVersionSong?.videoId
-                ) -> {
-                convertedFromAudio = null
-                convertedVideoId = null
-                if (!versionAlignmentPending(originalAudio.videoId)) optimisticVersionSong = originalAudio
-                c.swapToVersion(originalAudio)
-            }
-            versionEffectiveSong.isVideo || song.isVideo -> {
-                val cached = YtMusicRepository.cachedAudioVersion(song.videoId)
-                    ?: YtMusicRepository.cachedAudioVersion(versionEffectiveSong.videoId)
-                if (cached != null && cached.videoId != song.videoId &&
-                    !versionAlignmentPending(cached.videoId)
-                ) {
-                    optimisticVersionSong = cached.copy(
-                        isVideoOrigin = true,
-                        queueTier = song.queueTier,
-                        queueEntryId = song.queueEntryId,
-                        radioName = song.radioName,
-                        playbackSource = song.playbackSource,
-                        playbackSourceType = song.playbackSourceType,
-                        playbackSourceId = song.playbackSourceId,
-                    )
-                }
-                scope.launch { switchToMusicOnly(song, pauseWhileResolving = false) }
-            }
-            else -> {
-                val cached = YtMusicRepository.cachedVideoVersion(song.videoId)
-                    ?: YtMusicRepository.cachedVideoVersion(versionEffectiveSong.videoId)
-                if (cached != null && cached.videoId != song.videoId &&
-                    !versionAlignmentPending(cached.videoId)
-                ) {
-                    optimisticVersionSong = cached.copy(
-                        queueTier = song.queueTier,
-                        queueEntryId = song.queueEntryId,
-                        radioName = song.radioName,
-                        playbackSource = song.playbackSource,
-                        playbackSourceType = song.playbackSourceType,
-                        playbackSourceId = song.playbackSourceId,
-                    )
-                }
-                scope.launch { switchToVideo(song, pauseWhileResolving = false) }
-            }
-        }
-    }
-
     // The player's whole parameter list, kept apart from the sheet that
     // mounts it so the sheet's own setup reads on its own.
     val nowPlaying: @Composable (Song) -> Unit = { song ->
@@ -2744,13 +2666,6 @@ private fun NikoMusicApp(
             position = player.position,
             durationMs = player.durationMs,
             audioVersionSwitching = switchingAudioVersion,
-            onToggleVideo = if (song.localUri == null && !song.isUnresolvedSpotify) {
-                {
-                    if (song.isVideo && !effectiveSong.isOriginalVideoCandidate()) {
-                        showQueueNotice(versionContext.getString(R.string.no_video_version))
-                    } else togglePlayerVersion(song, effectiveSong)
-                }
-            } else null,
             qualityUpgraded = player.isQualityUpgraded,
             onPlayPause = {
                 togglePlayPause()
@@ -4703,30 +4618,6 @@ private fun NikoMusicApp(
             // in-flight optimistic swap is still read off [optimisticVersionSong]
             // so a menu opened mid-switch describes the version actually
             // becoming current, not the one about to be left.
-            val versionEffectiveSong = optimisticVersionSong?.takeIf {
-                it.videoId == convertedAudioId || it.videoId == convertedVideoId || it.videoId == keepVideoId ||
-                    it.videoId == YtMusicRepository.cachedAudioVersion(song.videoId)?.videoId ||
-                    it.videoId == YtMusicRepository.cachedVideoVersion(song.videoId)?.videoId
-            } ?: song
-            val menuIsAudioVersion = if (optimisticVersionSong != null) {
-                !optimisticVersionSong!!.isVideo
-            } else {
-                !song.isVideo && convertedVideoId != song.videoId
-            }
-            val originalVideoAvailable = rememberOriginalVideoAvailability(
-                song, menuIsAudioVersion, convertedFromVideo != null, song.videoId in missingVersions,
-            )
-            // Offered only when an original Music Video exists for this song (or we are already on one).
-            // Hides the option outright when no official video is available.
-            val onToggleVersion: (() -> Unit)? = if (
-                controller?.currentMediaItem?.mediaId == song.videoId &&
-                (!menuIsAudioVersion || convertedFromVideo != null || originalVideoAvailable == true) &&
-                song.videoId !in missingVersions
-            ) {
-                { songActions = null; togglePlayerVersion(song, versionEffectiveSong) }
-            } else {
-                null
-            }
             // The library toggle needs tokens only YouTube can mint, and the
             // rating it comes back with is more authoritative than anything
             // the library feed knew — so the menu asks as it opens.
@@ -4913,9 +4804,6 @@ private fun NikoMusicApp(
                     null
                 },
                 upgradeQualityInProgress = fromPlayer && song.videoId in qualityUpgradesInFlight,
-                onToggleAudioVersion = onToggleVersion,
-                isAudioVersion = menuIsAudioVersion,
-                audioVersionMissing = song.videoId in missingVersions,
                 // Hidden outright when there's no real YouTube id behind
                 // this row to build a link from — SongActionsMenu already
                 // drops it for a local file via `isOffline`, this catches

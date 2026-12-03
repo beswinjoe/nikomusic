@@ -23,9 +23,22 @@ class RecommendationEngineTest {
         title = title,
         artist = artist,
         thumbnailUrl = null,
+        isCatalogueSong = !isVideo,
         albumName = album,
         isVideo = isVideo,
     )
+
+    @Test
+    fun mixesRequireCatalogueEvidence() {
+        val audio = song("catalogue")
+        val ranked = RecommendationEngine.rankTracks(
+            candidates = listOf(audio, audio.copy(videoId = "unknown", isCatalogueSong = false),
+                song("video", isVideo = true)).map { RecommendationEngine.TrackCandidate(it) },
+            profile = RecommendationEngine.ListenerProfile(),
+            mode = RecommendationEngine.RankingMode.DISCOVERY,
+        )
+        assertEquals(listOf("catalogue"), ranked.map { it.videoId })
+    }
 
     @Test
     fun languageSignalsRespectPlaybackIntentAndUnknownTracks() {
@@ -249,19 +262,19 @@ class RecommendationEngineTest {
     fun discoveryModeExcludesHiddenFeedbackAndRepeatedSkips() {
         val candidates = listOf(
             RecommendationEngine.TrackCandidate(
-                song = Song("hidden-1", "Hidden Track", "New Artist A", null),
+                song = song("hidden-1", "Hidden Track", "New Artist A"),
                 genres = listOf("synthpop"),
             ),
             RecommendationEngine.TrackCandidate(
-                song = Song("skip-heavy", "Skipped Track", "Artist B", null),
+                song = song("skip-heavy", "Skipped Track", "Artist B"),
                 genres = listOf("synthpop"),
             ),
             RecommendationEngine.TrackCandidate(
-                song = Song("less-artist", "Turned Down", "Blocked Artist", null),
+                song = song("less-artist", "Turned Down", "Blocked Artist"),
                 genres = listOf("synthpop"),
             ),
             RecommendationEngine.TrackCandidate(
-                song = Song("good-pick", "Fresh Gem", "Inspired Artist", null),
+                song = song("good-pick", "Fresh Gem", "Inspired Artist"),
                 genres = listOf("synthpop"),
                 aiCurated = true,
             ),
@@ -294,13 +307,13 @@ class RecommendationEngineTest {
     @Test
     fun discoveryModeBalancesUnfamiliarArtistsAndGenreDiversity() {
         val candidates = listOf(
-            RecommendationEngine.TrackCandidate(Song("fam-1", "Known 1", "Favorite Artist", null), genres = listOf("indie rock")),
-            RecommendationEngine.TrackCandidate(Song("fam-2", "Known 2", "Favorite Artist", null), genres = listOf("indie rock")),
-            RecommendationEngine.TrackCandidate(Song("fam-3", "Known 3", "Favorite Artist", null), genres = listOf("indie rock")),
-            RecommendationEngine.TrackCandidate(Song("new-1", "Indie Echo", "Fresh Band 1", null), genres = listOf("indie rock"), aiCurated = true),
-            RecommendationEngine.TrackCandidate(Song("new-2", "Dream Drift", "Fresh Band 2", null), genres = listOf("dream pop"), aiCurated = true),
-            RecommendationEngine.TrackCandidate(Song("new-3", "Velvet Night", "Fresh Band 3", null), genres = listOf("neo soul")),
-            RecommendationEngine.TrackCandidate(Song("new-4", "Solar Pulse", "Fresh Band 4", null), genres = listOf("electronic")),
+            RecommendationEngine.TrackCandidate(song("fam-1", "Known 1", "Favorite Artist"), genres = listOf("indie rock")),
+            RecommendationEngine.TrackCandidate(song("fam-2", "Known 2", "Favorite Artist"), genres = listOf("indie rock")),
+            RecommendationEngine.TrackCandidate(song("fam-3", "Known 3", "Favorite Artist"), genres = listOf("indie rock")),
+            RecommendationEngine.TrackCandidate(song("new-1", "Indie Echo", "Fresh Band 1"), genres = listOf("indie rock"), aiCurated = true),
+            RecommendationEngine.TrackCandidate(song("new-2", "Dream Drift", "Fresh Band 2"), genres = listOf("dream pop"), aiCurated = true),
+            RecommendationEngine.TrackCandidate(song("new-3", "Velvet Night", "Fresh Band 3"), genres = listOf("neo soul")),
+            RecommendationEngine.TrackCandidate(song("new-4", "Solar Pulse", "Fresh Band 4"), genres = listOf("electronic")),
         )
         val profile = RecommendationEngine.ListenerProfile(
             artists = listOf(RecommendationEngine.ArtistAffinity(name = "Favorite Artist", plays = 40)),
@@ -322,13 +335,13 @@ class RecommendationEngineTest {
     @Test
     fun discoveryModeRewardsMatchedBpmAndEnergySweetSpot() {
         val near = RecommendationEngine.TrackCandidate(
-            song = Song("bpm-near", "Groove Match", "Artist X", null),
+            song = song("bpm-near", "Groove Match", "Artist X"),
             bpm = 118.0,
             energy = 0.72,
             genres = listOf("funk"),
         )
         val far = RecommendationEngine.TrackCandidate(
-            song = Song("bpm-far", "Too Slow", "Artist Y", null),
+            song = song("bpm-far", "Too Slow", "Artist Y"),
             bpm = 64.0,
             energy = 0.15,
             genres = listOf("funk"),

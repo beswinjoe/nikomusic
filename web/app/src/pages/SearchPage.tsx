@@ -34,7 +34,6 @@ function shelvesFor(results: SearchResults): Shelf[] {
     shelf('Albums', results.albums, 'square'),
     shelf('Songs', results.songs, 'tracks'),
     shelf('Playlists', results.playlists, 'square'),
-    shelf('Videos', results.videos, 'video'),
   ].filter((s): s is Shelf => !!s);
 }
 
@@ -113,16 +112,17 @@ function Results({ query }: { query: string }) {
   if (!search.data) return <ResultsSkeleton />;
   const results = search.data;
   const shelves = shelvesFor(results);
-  if (!results.top.length && !shelves.length) {
+  const topResults = results.top.filter(item => item.kind !== 'video');
+  if (!topResults.length && !shelves.length) {
     return <EmptyState title="No Results" detail={`Try a new search for something other than “${query}”.`} />;
   }
   return (
     <>
-      {results.top.length > 0 && (
+      {topResults.length > 0 && (
         <section aria-label="Top Results">
           <h2 className={sectionTitle}>Top Results</h2>
           <div className={topGrid}>
-            {results.top.map((item) => (
+            {topResults.map((item) => (
               <TopResult key={item.id} item={item} />
             ))}
           </div>

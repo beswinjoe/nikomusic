@@ -6,6 +6,7 @@ import { usePlayer } from '@/state/player';
 export function toTrack(item: Track | MusicItem, fallbackArtwork?: string | null): Track {
   if ('videoId' in item) return item.thumbnail || !fallbackArtwork ? item : { ...item, thumbnail: fallbackArtwork };
   return {
+    catalogueSong: item.kind === 'song',
     videoId: item.id,
     title: item.title,
     artists: item.artists,

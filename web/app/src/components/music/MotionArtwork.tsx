@@ -41,8 +41,14 @@ export function MotionArtwork({ motion, className, playing = true }: { motion: A
         el.addEventListener('error', retry, { once: true });
         return;
       }
-      // A sleeve is small: no need for the 1080p rendition, nor a long buffer for a few-second loop.
-      hls = new Hls({ capLevelToPlayerSize: true, maxBufferLength: 10, enableWorker: true });
+      hls = new Hls({ maxBufferLength: 10, enableWorker: true });
+      hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        if (!hls) return;
+        const levels = hls.levels;
+        const cap = levels.reduce((best, level, index) =>
+          Math.max(level.width, level.height) <= 3840 ? index : best, -1);
+        if (cap >= 0) hls.autoLevelCapping = cap;
+      });
       hls.on(Hls.Events.ERROR, (_, data) => {
         if (data.fatal) retry();
       });

@@ -80,6 +80,7 @@ class DailyDiscoveryRepositoryTest {
         title = title,
         artist = artist,
         thumbnailUrl = "https://img.example/$id.jpg",
+        isCatalogueSong = true,
     )
 
     @Test

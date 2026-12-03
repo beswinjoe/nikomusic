@@ -64,8 +64,8 @@ class DailyDiscoveryRepository(
             YtMusicRepository.search(query, SearchFilter.SONGS).getOrNull().orEmpty()
                 .mapNotNull { res ->
                     when (res) {
-                        is SearchResult.TopTrack -> res.song
-                        is SearchResult.Track -> res.song
+                        is SearchResult.TopTrack -> res.song.copy(isCatalogueSong = !res.song.isVideo)
+                        is SearchResult.Track -> res.song.copy(isCatalogueSong = !res.song.isVideo)
                         is SearchResult.Browse -> null
                     }
                 }

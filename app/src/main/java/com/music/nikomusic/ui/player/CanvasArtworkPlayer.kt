@@ -1108,6 +1108,7 @@ internal fun newCanvasDecoder(context: Context): ExoPlayer {
         player.volume = 0f
         player.repeatMode = Player.REPEAT_MODE_ONE
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setMaxVideoSize(3840, 3840)
             .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
             .build()
         return player

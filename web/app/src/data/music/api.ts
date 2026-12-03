@@ -489,6 +489,7 @@ function panelCandidate(raw: Raw, wantVideo = false): Candidate | null {
   const thumbs = [...(item.thumbnail ?? [])].sort((a, b) => b.width - a.width);
   return {
     track: {
+      catalogueSong: !isMusicVideo(item),
       videoId: item.video_id,
       title: item.title?.toString() ?? '',
       artists: (item.artists ?? []).map((a) => ({ name: a.name, id: a.channel_id ?? null })),
