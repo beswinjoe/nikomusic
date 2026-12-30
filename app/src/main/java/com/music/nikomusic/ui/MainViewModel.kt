@@ -184,6 +184,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _homeRecentlyPlayedLoading = MutableStateFlow(false)
     val homeRecentlyPlayedLoading: StateFlow<Boolean> = _homeRecentlyPlayedLoading.asStateFlow()
     private val homeLoadGeneration = AtomicLong(0L)
+    // Keep heavy ranking in response order without competing for every CPU core.
+    private val homeRanking = Dispatchers.Default.limitedParallelism(1)
 
     /**
      * Home's "Top Picks for You" row: null until built, empty if there was
@@ -1913,8 +1915,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     YtMusicRepository.home()
                         .onSuccess { feed ->
                             if (!isCurrentHomeLoad(identity, generation)) return@onSuccess
+                            val ranked = rankHomeShelves(feed.shelves)
+                            if (!isCurrentHomeLoad(identity, generation)) return@onSuccess
                             homeContinuation = feed.continuation
-                            publishHomeShelves(feed.shelves)
+                            publishHomeShelves(ranked)
                         }
                         .onFailure { failure ->
                             if (isCurrentHomeLoad(identity, generation) && _home.value !is UiState.Success) {
@@ -1943,7 +1947,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 launch {
                     try {
                         YtMusicRepository.homeSupplement(browseId).onSuccess { shelves ->
-                            if (isCurrentHomeLoad(identity, generation)) publishHomeShelves(shelves)
+                            if (!isCurrentHomeLoad(identity, generation)) return@onSuccess
+                            val ranked = rankHomeShelves(shelves)
+                            if (isCurrentHomeLoad(identity, generation)) publishHomeShelves(ranked)
                         }
                     } finally {
                         homeShelfRequestSettled(identity, generation)
@@ -2397,42 +2403,56 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             })
             return
         }
-        val filtered = RecommendationEngine.differentiateShelves(shelves, localTasteQuick())
-        val added = filtered.withoutRepeatsOf(existing)
+        val added = shelves.withoutRepeatsOf(existing)
             .filter { homeSeenTitles.add(it.title.lowercase(Locale.ROOT)) }
         if (added.isNotEmpty()) _home.value = UiState.Success(existing + added)
     }
 
-    /** Fast non-suspending taste view built from liked tracks so home shelving stays non-blocking. */
-    private fun localTasteQuick(): RecommendationEngine.ListenerProfile {
-        val liked = likeStatuses.value.filterValues { it == LikeStatus.LIKE }.keys
-        val disliked = likeStatuses.value.filterValues { it == LikeStatus.DISLIKE }.keys
+    /** Snapshot immutable inputs on Main. Only the final merge touches the live feed. */
+    private suspend fun rankHomeShelves(shelves: List<HomeShelf>): List<HomeShelf> {
+        if (shelves.isEmpty()) return emptyList()
+        val ratings = likeStatuses.value
         val songs = (_library.value as? UiState.Success)?.data?.likedSongs.orEmpty()
-            .filter { it.videoId !in disliked && likeStatuses.value[it.videoId] != LikeStatus.INDIFFERENT }
-        return RecommendationEngine.ListenerProfile(
-            tracks = songs.associate { it.videoId to RecommendationEngine.TrackFeedback(it.videoId, it.title, it.artist, liked = true) },
-            likedTrackIds = liked,
-            dislikedTrackIds = disliked,
-        )
+        return withContext(homeRanking) {
+            val liked = HashSet<String>()
+            val disliked = HashSet<String>()
+            for ((id, status) in ratings) {
+                if (status == LikeStatus.LIKE) liked.add(id)
+                if (status == LikeStatus.DISLIKE) disliked.add(id)
+            }
+            val tracks = linkedMapOf<String, RecommendationEngine.TrackFeedback>()
+            for (song in songs) {
+                val id = song.videoId
+                if (id in disliked || ratings[id] == LikeStatus.INDIFFERENT) continue
+                tracks[id] = RecommendationEngine.TrackFeedback(id, song.title, song.artist, liked = true)
+            }
+            RecommendationEngine.differentiateShelves(
+                shelves,
+                RecommendationEngine.ListenerProfile(tracks = tracks, likedTrackIds = liked, dislikedTrackIds = disliked),
+            )
+        }
     }
 
     /** Refreshes the core feed without blanking the current Play page first. */
     private suspend fun refreshHome(identity: String?) = coroutineScope {
+        val generation = homeLoadGeneration.get()
         val recent = if (_signedIn.value) async { YtMusicRepository.homeRecentlyPlayed() } else null
         // Top Picks keeps to its hour; a pull refreshes the feed, not the
         // picks, unless the hour has already turned over.
         if (topPicksJob?.isActive != true) loadTopPicks(identity, rebuild = false)
         YtMusicRepository.home().onSuccess { feed ->
-            if (identity != listenerKey()) return@onSuccess
+            if (!isCurrentHomeLoad(identity, generation)) return@onSuccess
+            val ranked = rankHomeShelves(feed.shelves)
+            if (!isCurrentHomeLoad(identity, generation)) return@onSuccess
             homeContinuation = feed.continuation
             homeSeenTitles.clear()
-            val shelves = RecommendationEngine.differentiateShelves(feed.shelves, localTasteQuick())
+            val shelves = ranked
                 .withoutRepeatsOf(emptyList())
                 .filter { homeSeenTitles.add(it.title.lowercase(Locale.ROOT)) }
             if (shelves.isNotEmpty()) _home.value = UiState.Success(shelves)
         }
         recent?.await()?.onSuccess { shelf ->
-            if (identity == listenerKey()) shelf?.let { publishHomeShelves(listOf(it), prepend = true) }
+            if (isCurrentHomeLoad(identity, generation)) shelf?.let { publishHomeShelves(listOf(it), prepend = true) }
         }
     }
 

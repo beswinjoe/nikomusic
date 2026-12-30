@@ -53,7 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -65,6 +65,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -303,7 +304,16 @@ private fun SkeletonBlock(sweep: State<Float>, modifier: Modifier, shape: Shape 
     Box(
         modifier
             .clip(shape)
-            .drawBehind { drawRect(skeletonBrush(size.width, sweep.value)) },
+            .drawWithCache {
+                val width = size.width
+                val brush = skeletonBrush(width, 0f)
+                onDrawBehind {
+                    val dx = sweep.value * width * 2f
+                    translate(left = dx) {
+                        drawRect(brush, topLeft = Offset(-dx, 0f), size = size)
+                    }
+                }
+            },
     )
 }
 

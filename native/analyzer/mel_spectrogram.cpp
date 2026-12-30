@@ -20,6 +20,7 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include "fft_plan.h"
 #include "mel_spectrogram.h"
 
 #include <algorithm>
@@ -39,31 +40,6 @@ constexpr double kMaxHz = 11000.0;
 // part of the model contract rather than a taste setting.
 constexpr double kLogMultiplier = 1000.0;
 constexpr double kAmplitudeFloor = 1e-10;
-
-// Unnormalized in-place radix-2 FFT. kBeatSpectrogramFft is a power of two,
-// so no generic padding is performed.
-void Fft(std::vector<std::complex<double>>& values) {
-  const size_t size = values.size();
-  for (size_t index = 1, swapped = 0; index < size; ++index) {
-    size_t bit = size >> 1;
-    for (; swapped & bit; bit >>= 1) swapped ^= bit;
-    swapped ^= bit;
-    if (index < swapped) std::swap(values[index], values[swapped]);
-  }
-  for (size_t length = 2; length <= size; length <<= 1) {
-    const std::complex<double> root = std::polar(1.0, -2.0 * kPi / length);
-    for (size_t start = 0; start < size; start += length) {
-      std::complex<double> weight(1, 0);
-      for (size_t offset = 0; offset < length / 2; ++offset) {
-        const auto even = values[start + offset];
-        const auto odd = values[start + offset + length / 2] * weight;
-        values[start + offset] = even + odd;
-        values[start + offset + length / 2] = even - odd;
-        weight *= root;
-      }
-    }
-  }
-}
 
 // Slaney mel scale: linear below 1 kHz, logarithmic above. This is the
 // variant torchaudio uses by default, and it is not interchangeable with
@@ -179,7 +155,7 @@ BeatSpectrogram ComputeBeatSpectrogram(
   if (padded.size() < kBeatSpectrogramFft) return result;
   const size_t frames = (padded.size() - kBeatSpectrogramFft) / kBeatSpectrogramHop + 1;
 
-  const auto window = HannWindow(kBeatSpectrogramFft);
+  static const auto window = HannWindow(kBeatSpectrogramFft);
   const auto filters = MelFilterbank(sample_rate);
   const size_t bins = kBeatSpectrogramFft / 2 + 1;
   // torchaudio's `normalized=True` divides the transform by the square root
@@ -189,6 +165,7 @@ BeatSpectrogram ComputeBeatSpectrogram(
   result.frames = frames;
   result.values.assign(frames * kBeatSpectrogramMels, 0.0f);
 
+  static const FftPlan fft(kBeatSpectrogramFft);
   std::vector<std::complex<double>> spectrum(kBeatSpectrogramFft);
   std::vector<double> magnitude(bins);
 
@@ -197,7 +174,7 @@ BeatSpectrogram ComputeBeatSpectrogram(
     for (size_t index = 0; index < kBeatSpectrogramFft; ++index) {
       spectrum[index] = std::complex<double>(padded[start + index] * window[index], 0.0);
     }
-    Fft(spectrum);
+    fft.transform(spectrum);
     for (size_t bin = 0; bin < bins; ++bin) {
       magnitude[bin] = std::abs(spectrum[bin]) / normalization;
     }

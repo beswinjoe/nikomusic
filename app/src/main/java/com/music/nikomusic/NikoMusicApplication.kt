@@ -44,6 +44,7 @@ import com.music.nikomusic.data.stats.ListeningStats
 import com.music.nikomusic.download.Downloads
 import com.music.nikomusic.download.PlaylistSync
 import androidx.work.Configuration
+import java.util.concurrent.FutureTask
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -150,6 +151,11 @@ class NikoMusicApplication : Application(), SingletonImageLoader.Factory, Config
             CoroutineScope(Dispatchers.IO).launch { Innertube.ensureSessionScope() }
         }
         AppSettings.init(this, authStore)
+        // Cache migration and opening the Media3 index can block on disk. Overlap
+        // them with the independent preference restores below. Keep a completion
+        // barrier so no player can observe a partially migrated cache.
+        val audioInit = FutureTask<Unit> { AudioCache.init(this) }
+        thread(name = "startup-audio-cache") { audioInit.run() }
         // After AppSettings: fetches Automix's models as soon as Automix is on,
         // rather than waiting for the first song it would mix.
         com.music.nikomusic.playback.smart.AutomixModels.install(this)
@@ -186,9 +192,7 @@ class NikoMusicApplication : Application(), SingletonImageLoader.Factory, Config
         ListeningStats.init(this)
         // After AppSettings, whose switch decides whether half of it runs.
         ArtistFacts.init(this)
-        // One cache directory can only be opened once per process, and
-        // PlaybackService shares this one — so it's opened here, not there.
-        AudioCache.init(this)
+        audioInit.get()
         // The offscreen WebView that mints a Spotify access token from the
         // listener's own session cookie needs a Context, and nothing in the
         // suspend call chain that reaches it (a track's canvas lookup) has

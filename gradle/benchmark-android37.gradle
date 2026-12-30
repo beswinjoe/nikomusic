@@ -1,0 +1,22 @@
+// Optional init script for the Android 37.0 SDK distributed on Windows.
+// gradlew.bat -I gradle/benchmark-android37.gradle :app:assembleDevBenchmark
+// Pass "-Pandroid.injected.build.abi=arm64-v8a" to limit native builds to arm64.
+// Keep these overrides local to benchmark builds. The shared modules resolve
+// the same InnerTubeX AAR as the app, and it requires API 37 in every module.
+settingsEvaluated { settings ->
+    settings.pluginManagement.resolutionStrategy.eachPlugin {
+        if (requested.id.id in ['com.android.application', 'com.android.library']) {
+            useVersion('8.13.2')
+        }
+    }
+}
+
+beforeProject { project ->
+    ['com.android.application', 'com.android.library'].each { plugin ->
+        project.pluginManager.withPlugin(plugin) {
+            project.androidComponents.finalizeDsl { dsl ->
+                dsl.compileSdkVersion('android-37.0')
+            }
+        }
+    }
+}

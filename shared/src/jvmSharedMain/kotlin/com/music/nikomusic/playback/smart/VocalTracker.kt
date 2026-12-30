@@ -68,6 +68,16 @@ object VocalSpectrogram {
 
     const val CHANNELS = 2
 
+    /** Write the fixed-width ONNX input directly, including each bin's zero tail. */
+    internal fun write(left: FloatArray, right: FloatArray, into: ByteBuffer, stride: Int): Int {
+        require(into.isDirect && !into.isReadOnly && into.order() == ByteOrder.nativeOrder())
+        return nativeWrite(left, right, into, stride)
+    }
+
+    @JvmStatic private external fun nativeWrite(
+        left: FloatArray, right: FloatArray, into: ByteBuffer, stride: Int,
+    ): Int
+
     @JvmStatic private external fun nativeCompute(left: FloatArray, right: FloatArray, rate: Double): FloatArray
     @JvmStatic private external fun nativeBins(): Int
     @JvmStatic private external fun nativeSampleRate(): Double
@@ -153,19 +163,18 @@ class VocalTracker(
      */
     fun track(left: FloatArray, right: FloatArray, rate: Double): FloatArray? {
         if (!VocalSpectrogram.available) return null
-        val resampledLeft = MelSpectrogram.resample(left, rate, VocalSpectrogram.sampleRate) ?: return null
-        val resampledRight = MelSpectrogram.resample(right, rate, VocalSpectrogram.sampleRate) ?: return null
+        if (left.isEmpty() || left.size != right.size || !rate.isFinite() || rate <= 0) return null
+        // Equal-rate resampling used to round-trip both complete channels through JNI.
+        val targetRate = VocalSpectrogram.sampleRate
+        val resampledLeft = if (rate == targetRate) left else MelSpectrogram.resample(left, rate, targetRate) ?: return null
+        val resampledRight = if (rate == targetRate) right else MelSpectrogram.resample(right, rate, targetRate) ?: return null
 
         val started = System.currentTimeMillis()
-        val spectrogram = VocalSpectrogram.compute(resampledLeft, resampledRight) ?: return null
-        if (spectrogram.frames > FIXED_FRAMES) {
-            AnalysisLog.warn("Window of ${spectrogram.frames} frames exceeds the model's $FIXED_FRAMES")
-            return null
-        }
+        if (resampledLeft.size / VocalSpectrogram.hop >= FIXED_FRAMES) return null
         val active = session() ?: return null
 
         return runCatching {
-            val bins = spectrogram.bins
+            val bins = VocalSpectrogram.bins
             // Direct, and sized for the model rather than for the input, so the
             // ~16MB of mix never lands on the Java heap and ORT reads it where it
             // lies instead of copying it into native memory. Both matter: this
@@ -174,7 +183,8 @@ class VocalTracker(
             val backing = ByteBuffer
                 .allocateDirect(VocalSpectrogram.CHANNELS * bins * FIXED_FRAMES * Float.SIZE_BYTES)
                 .order(ByteOrder.nativeOrder())
-            fillFixedFrames(backing.asFloatBuffer(), spectrogram.values, bins, spectrogram.frames)
+            val frames = VocalSpectrogram.write(resampledLeft, resampledRight, backing, FIXED_FRAMES)
+            if (frames == 0) return null
             val environment = OrtEnvironment.getEnvironment()
             val shape = longArrayOf(1, VocalSpectrogram.CHANNELS.toLong(), bins.toLong(), FIXED_FRAMES.toLong())
 
@@ -192,38 +202,14 @@ class VocalTracker(
                     // per call — when the only thing read from it is a band
                     // average.
                     val target = (outputs.get(0) as OnnxTensor).floatBuffer
-                    val curve = reduceToBandCurve(backing.asFloatBuffer(), target, bins, spectrogram.frames)
-                    AnalysisLog.warn("vocal mask ${spectrogram.frames} frames in " +
+                    val curve = reduceToBandCurve(backing.asFloatBuffer(), target, bins, frames)
+                    AnalysisLog.warn("vocal mask $frames frames in " +
                             "${System.currentTimeMillis() - started}ms",
                     )
                     curve
                 }
             }
         }.onFailure { AnalysisLog.warn("Vocal inference failed", it) }.getOrNull()
-    }
-
-    /**
-     * Writes the spectrogram into the model's fixed width, zero-padding each bin's tail.
-     *
-     * The stride changes as well as the length: the source is stored at `frames` per bin and the
-     * model wants [FIXED_FRAMES], so this is a re-stride rather than an append.
-     *
-     * Sequential relative puts only. Seeking to each bin's start would be the obvious way to write
-     * it, but that needs `FloatBuffer.position(int)`, which Android declares on `Buffer` alone;
-     * writing the pad out explicitly keeps every call on a member that has existed since API 1.
-     */
-    private fun fillFixedFrames(into: FloatBuffer, values: FloatArray, bins: Int, frames: Int) {
-        if (frames == FIXED_FRAMES) {
-            into.put(values)
-            return
-        }
-        val pad = FloatArray(FIXED_FRAMES - frames)
-        for (channel in 0 until VocalSpectrogram.CHANNELS) {
-            for (bin in 0 until bins) {
-                into.put(values, (channel * bins + bin) * frames, frames)
-                into.put(pad)
-            }
-        }
     }
 
     /**

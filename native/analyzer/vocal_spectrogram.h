@@ -76,4 +76,11 @@ VocalSpectrogram ComputeVocalSpectrogram(
   double sample_rate
 );
 
+// Write into a caller-owned [channel][bin][stride] tensor. Returns the
+// number of real frames, or zero for invalid input or insufficient storage.
+size_t WriteVocalSpectrogram(
+  const std::vector<std::vector<float>>& channels, double sample_rate,
+  float* output, size_t capacity_floats, size_t stride
+);
+
 }  // namespace nikomusic::smart

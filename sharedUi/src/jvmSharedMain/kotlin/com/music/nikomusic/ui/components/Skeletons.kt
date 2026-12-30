@@ -28,7 +28,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
@@ -55,7 +57,7 @@ private val SubtitleWidths = listOf(0.34f, 0.44f, 0.27f, 0.38f, 0.31f)
  *
  * The sweep is read inside the draw block rather than the composable body: a
  * screenful of these would otherwise recompose on every animation frame, and
- * all any of them needs per frame is a fresh gradient.
+ * the gradient itself can stay cached while its origin moves.
  */
 @Composable
 fun ShimmerBox(modifier: Modifier = Modifier, shape: Shape = BlockShape) {
@@ -77,13 +79,17 @@ fun ShimmerBox(modifier: Modifier = Modifier, shape: Shape = BlockShape) {
                 // other, which leaves a beat of flat grey between passes rather
                 // than a highlight permanently parked somewhere on the block.
                 val band = size.width * 0.5f
-                val startX = -band + sweep.value * (size.width + band * 2)
                 val brush = Brush.horizontalGradient(
                     colors = listOf(base, highlight, base),
-                    startX = startX,
-                    endX = startX + band,
+                    endX = band,
                 )
-                onDrawBehind { drawRect(brush) }
+                onDrawBehind {
+                    val startX = -band + sweep.value * (size.width + band * 2)
+                    // Move the shader, counter-offset the rectangle to keep its bounds fixed.
+                    translate(left = startX) {
+                        drawRect(brush, topLeft = Offset(-startX, 0f), size = size)
+                    }
+                }
             },
     )
 }

@@ -20,8 +20,10 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include "fft_plan.h"
 #include "vocal_spectrogram.h"
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <vector>
@@ -30,33 +32,6 @@ namespace nikomusic::smart {
 namespace {
 
 constexpr double kPi = 3.14159265358979323846;
-
-// Unnormalized in-place radix-2 FFT. kVocalSpectrogramFft is a power of two,
-// so no generic padding is performed. Private to this file, matching the
-// existing convention (tempo_analysis.cpp and mel_spectrogram.cpp each carry
-// their own copy rather than sharing one across translation units).
-void Fft(std::vector<std::complex<double>>& values) {
-  const size_t size = values.size();
-  for (size_t index = 1, swapped = 0; index < size; ++index) {
-    size_t bit = size >> 1;
-    for (; swapped & bit; bit >>= 1) swapped ^= bit;
-    swapped ^= bit;
-    if (index < swapped) std::swap(values[index], values[swapped]);
-  }
-  for (size_t length = 2; length <= size; length <<= 1) {
-    const std::complex<double> root = std::polar(1.0, -2.0 * kPi / length);
-    for (size_t start = 0; start < size; start += length) {
-      std::complex<double> weight(1, 0);
-      for (size_t offset = 0; offset < length / 2; ++offset) {
-        const auto even = values[start + offset];
-        const auto odd = values[start + offset + length / 2] * weight;
-        values[start + offset] = even + odd;
-        values[start + offset + length / 2] = even - odd;
-        weight *= root;
-      }
-    }
-  }
-}
 
 // Periodic Hann, matching torch.hann_window(periodic=True) -- the divisor is
 // the window length, not length - 1. transforms.py's TorchSTFT uses this via
@@ -69,50 +44,57 @@ std::vector<double> HannWindow(size_t size) {
   return window;
 }
 
+size_t FrameCount(const std::vector<std::vector<float>>& channels, double sample_rate) {
+  if (!std::isfinite(sample_rate) || std::abs(sample_rate - kVocalSpectrogramSampleRate) > 1.0 ||
+      channels.size() != kVocalSpectrogramChannels ||
+      channels[0].size() != channels[1].size() ||
+      channels[0].size() <= kVocalSpectrogramFft / 2 + 1) return 0;
+  return channels[0].size() / kVocalSpectrogramHop + 1;
+}
+
 }  // namespace
 
-VocalSpectrogram ComputeVocalSpectrogram(
-  const std::vector<std::vector<float>>& channels,
-  double sample_rate
+size_t WriteVocalSpectrogram(
+  const std::vector<std::vector<float>>& channels, double sample_rate,
+  float* output, size_t capacity_floats, size_t stride
 ) {
-  VocalSpectrogram result;
-  if (std::abs(sample_rate - kVocalSpectrogramSampleRate) > 1.0) return result;
-  if (channels.size() != kVocalSpectrogramChannels) return result;
+  const size_t frames = FrameCount(channels, sample_rate);
+  constexpr size_t rows = kVocalSpectrogramChannels * kVocalSpectrogramBins;
+  if (!output || !frames || frames > stride || stride > capacity_floats / rows) return 0;
+  if (frames < stride) {
+    for (size_t row = 0; row < rows; ++row) {
+      std::fill(output + row * stride + frames, output + (row + 1) * stride, 0.f);
+    }
+  }
   const size_t input_length = channels.front().size();
-  if (channels[1].size() != input_length) return result;
 
   // torch.stft(center=True, pad_mode="reflect") centres frame f on sample
   // f * hop, matching the mel front end's identical padding.
   const size_t pad = kVocalSpectrogramFft / 2;
-  if (input_length <= pad + 1) return result;
+  static const auto window = HannWindow(kVocalSpectrogramFft);
 
-  const auto window = HannWindow(kVocalSpectrogramFft);
-  std::vector<std::vector<float>> padded(kVocalSpectrogramChannels);
-  for (size_t channel = 0; channel < kVocalSpectrogramChannels; ++channel) {
-    auto& out = padded[channel];
-    const auto& in = channels[channel];
-    out.reserve(input_length + 2 * pad);
-    for (size_t index = pad; index >= 1; --index) out.push_back(in[index]);
-    out.insert(out.end(), in.begin(), in.end());
-    for (size_t index = 1; index <= pad; ++index) out.push_back(in[input_length - 1 - index]);
-  }
-
-  const size_t padded_length = padded.front().size();
-  if (padded_length < kVocalSpectrogramFft) return result;
-  const size_t frames = (padded_length - kVocalSpectrogramFft) / kVocalSpectrogramHop + 1;
-
-  result.frames = frames;
-  result.values.assign(kVocalSpectrogramChannels * frames * kVocalSpectrogramBins, 0.0f);
-
+  static const FftPlan fft(kVocalSpectrogramFft);
   std::vector<std::complex<double>> spectrum(kVocalSpectrogramFft);
   for (size_t channel = 0; channel < kVocalSpectrogramChannels; ++channel) {
-    const auto& source = padded[channel];
+    const auto& source = channels[channel];
     for (size_t frame = 0; frame < frames; ++frame) {
       const size_t start = frame * kVocalSpectrogramHop;
-      for (size_t index = 0; index < kVocalSpectrogramFft; ++index) {
-        spectrum[index] = std::complex<double>(source[start + index] * window[index], 0.0);
+      // Only boundary windows need reflection. Interior frames can read
+      // directly from the original PCM with no padded copy of either channel.
+      if (start >= pad && start + pad <= input_length) {
+        const float* samples = source.data() + (start - pad);
+        for (size_t i = 0; i < kVocalSpectrogramFft; ++i) {
+          spectrum[i] = {samples[i] * window[i], 0.0};
+        }
+      } else {
+        for (size_t i = 0; i < kVocalSpectrogramFft; ++i) {
+          const size_t pos = start + i;
+          size_t sample = pos < pad ? pad - pos : pos - pad;
+          if (sample >= input_length) sample = input_length - 2 - (sample - input_length);
+          spectrum[i] = {source[sample] * window[i], 0.0};
+        }
       }
-      Fft(spectrum);
+      fft.transform(spectrum);
 
       // torch.stft is called with normalized=False: the raw DFT magnitude,
       // with no additional 1/sqrt(win_length) scaling. That is the one
@@ -120,17 +102,28 @@ VocalSpectrogram ComputeVocalSpectrogram(
       // convention, and getting it backwards would feed the model a
       // spectrogram scaled by sqrt(4096) ~= 64x too loud.
       //
-      // Written bin-major (stride `frames` apart) rather than contiguously,
+      // Written bin-major (stride includes any model padding),
       // to land directly in the [channel][bin][frame] layout the ONNX tensor
       // needs; the FFT still produces one whole frame's bins at a time, only
       // where each one is stored differs.
-      const size_t channel_base = channel * kVocalSpectrogramBins * frames;
+      const size_t channel_base = channel * kVocalSpectrogramBins * stride;
       for (size_t bin = 0; bin < kVocalSpectrogramBins; ++bin) {
-        result.values[channel_base + bin * frames + frame] =
+        output[channel_base + bin * stride + frame] =
           static_cast<float>(std::abs(spectrum[bin]));
       }
     }
   }
+  return frames;
+}
+
+VocalSpectrogram ComputeVocalSpectrogram(
+  const std::vector<std::vector<float>>& channels, double sample_rate
+) {
+  VocalSpectrogram result;
+  result.frames = FrameCount(channels, sample_rate);
+  if (!result.frames) return result;
+  result.values.resize(kVocalSpectrogramChannels * result.frames * kVocalSpectrogramBins);
+  WriteVocalSpectrogram(channels, sample_rate, result.values.data(), result.values.size(), result.frames);
   return result;
 }
 

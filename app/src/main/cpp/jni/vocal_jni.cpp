@@ -28,11 +28,38 @@
 
 #include <jni.h>
 
+#include <cstdint>
 #include <vector>
 
 #include "analyzer/vocal_spectrogram.h"
 
 extern "C" {
+
+// The model consumes a native-order direct buffer with a fixed bin stride.
+// Never hold a Java array pinned while running the FFT.
+JNIEXPORT jint JNICALL
+Java_com_music_nikomusic_playback_smart_VocalSpectrogram_nativeWrite(
+    JNIEnv* env, jclass, jfloatArray left, jfloatArray right,
+    jobject destination, jint stride) {
+  using namespace nikomusic::smart;
+  if (!left || !right || !destination || stride <= 0) return 0;
+  const jsize count = env->GetArrayLength(left);
+  if (count != env->GetArrayLength(right) || count <= 0 ||
+      count / kVocalSpectrogramHop >= static_cast<size_t>(stride)) return 0;
+  const jlong bytes = env->GetDirectBufferCapacity(destination);
+  auto* output = static_cast<float*>(env->GetDirectBufferAddress(destination));
+  if (bytes <= 0 || !output || reinterpret_cast<uintptr_t>(output) % alignof(float)) return 0;
+  std::vector<std::vector<float>> channels(2);
+  channels[0].resize(count);
+  channels[1].resize(count);
+  env->GetFloatArrayRegion(left, 0, count, channels[0].data());
+  if (env->ExceptionCheck()) return 0;
+  env->GetFloatArrayRegion(right, 0, count, channels[1].data());
+  if (env->ExceptionCheck()) return 0;
+  return static_cast<jint>(WriteVocalSpectrogram(
+      channels, kVocalSpectrogramSampleRate, output,
+      static_cast<size_t>(bytes) / sizeof(float), static_cast<size_t>(stride)));
+}
 
 // Takes the two channels as separate arrays rather than one interleaved one,
 // mirroring the planar layout the front end wants and avoiding a deinterleave

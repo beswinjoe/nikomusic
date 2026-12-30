@@ -918,6 +918,7 @@ private fun SweptLyricLine(
         }
     }
 
+    val featherMask = if (feather) remember { LyricFeatherMask() } else null
     val sweep = Modifier.drawWithContent {
         val position = drawnAt()
         when {
@@ -929,7 +930,7 @@ private fun SweptLyricLine(
             // Not started: nothing lit, the dim copy is the whole of it.
             position <= line.timeMs -> Unit
             else -> layout?.let {
-                sweepTo(it, line.revealedChars(position), line.sweepSpans, feather)
+                sweepTo(it, line.revealedChars(position), line.sweepSpans, featherMask)
             }
         }
     }
@@ -1349,6 +1350,21 @@ private fun horizontalAt(
     return here + (next - here) * (chars - index)
 }
 
+// The leading edge moves every frame. Only its width (during the opening
+// letters) or reading direction changes the actual gradient.
+private class LyricFeatherMask {
+    private var width = 0f
+    private lateinit var brush: Brush
+
+    fun forWidth(signedWidth: Float): Brush {
+        if (width != signedWidth) {
+            width = signedWidth
+            brush = Brush.horizontalGradient(0f to Color.White, 1f to Color.Transparent, endX = width)
+        }
+        return brush
+    }
+}
+
 /**
  * Draws this text clipped to its first [revealedChars] characters.
  *
@@ -1369,7 +1385,7 @@ private fun ContentDrawScope.sweepTo(
     layout: TextLayoutResult,
     revealedChars: Float,
     spans: List<IntRange>,
-    feather: Boolean,
+    featherMask: LyricFeatherMask?,
 ) {
     if (revealedChars <= 0f) return
     val textLen = layout.layoutInput.text.length
@@ -1424,7 +1440,7 @@ private fun ContentDrawScope.sweepTo(
         // Grown in over the first [WIPE_FEATHER] of each row rather than
         // opened at full width, or the first letter of every row would pop in
         // half-lit the frame the sweep reached it.
-        val featherPx = if (feather && cut) {
+        val featherPx = if (featherMask != null && cut) {
             minOf(
                 WIPE_FEATHER.toPx(),
                 if (rtl) lineRight - safeCharPos else safeCharPos - lineLeft,
@@ -1441,11 +1457,8 @@ private fun ContentDrawScope.sweepTo(
         // For RTL lines the sweep fills right-to-left: clip from the line's
         // right edge down to the feather's leading edge.  For LTR it fills
         // left-to-right as before.
-        val (clipLeft, clipRight) = if (rtl) {
-            lead to lineRight
-        } else {
-            lineLeft to lead
-        }
+        val clipLeft = if (rtl) lead else lineLeft
+        val clipRight = if (rtl) lineRight else lead
 
         // Guard: an empty or inverted clip is a no-op; skip it cleanly.
         if (clipLeft >= clipRight) continue
@@ -1463,7 +1476,7 @@ private fun ContentDrawScope.sweepTo(
 
         // Only the visual line holding the boundary has an edge to soften; a
         // line revealed to its end runs into the wrap, which is not an edge.
-        if (featherPx < 0.5f) continue
+        if (featherMask == null || featherPx < 0.5f) continue
 
         // Scoped to this line's band so the mask cannot reach the lines above
         // and below it: DstIn erases whatever the source does not cover, and
@@ -1473,15 +1486,14 @@ private fun ContentDrawScope.sweepTo(
         // is cut short by the end of the row, so the last letters keep fading
         // up instead of being cut off.
         clipRect(top = top, bottom = bottom) {
-            drawRect(
-                brush = Brush.horizontalGradient(
-                    0f to Color.White,
-                    1f to Color.Transparent,
-                    startX = safeCharPos,
-                    endX = if (rtl) safeCharPos - featherPx else safeCharPos + featherPx,
-                ),
-                blendMode = BlendMode.DstIn,
-            )
+            translate(left = safeCharPos) {
+                drawRect(
+                    brush = featherMask.forWidth(if (rtl) -featherPx else featherPx),
+                    topLeft = Offset(-safeCharPos, 0f),
+                    size = size,
+                    blendMode = BlendMode.DstIn,
+                )
+            }
         }
     }
 }
@@ -1721,24 +1733,24 @@ private fun LyricsSkeleton(modifier: Modifier = Modifier) {
                                 .fillMaxWidth(fraction)
                                 .height(SKELETON_BAR)
                                 .clip(RoundedCornerShape(4.dp))
-                                // Read in the draw block, not the body: a
-                                // pageful of these would otherwise recompose on
-                                // every frame, and all any of them needs per
-                                // frame is a fresh gradient.
+                                // Keep the shader cached across animation frames.
                                 .drawWithCache {
                                     val full = column.toPx()
                                     val band = full * 0.45f
-                                    val startX = -band + sweep.value * (full + band * 2)
                                     val brush = Brush.horizontalGradient(
                                         colors = listOf(
                                             Color.White.copy(alpha = 0.10f),
                                             Color.White.copy(alpha = 0.26f),
                                             Color.White.copy(alpha = 0.10f),
                                         ),
-                                        startX = startX,
-                                        endX = startX + band,
+                                        endX = band,
                                     )
-                                    onDrawBehind { drawRect(brush) }
+                                    onDrawBehind {
+                                        val x = -band + sweep.value * (full + band * 2)
+                                        translate(left = x) {
+                                            drawRect(brush, topLeft = Offset(-x, 0f), size = size)
+                                        }
+                                    }
                                 },
                         )
                     }

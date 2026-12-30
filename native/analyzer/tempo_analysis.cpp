@@ -31,6 +31,7 @@
 // the mix-in/out scoring in audio_analysis.cpp both read the resulting
 // downbeats to place transitions on the bar.
 
+#include "fft_plan.h"
 #include "audio_analysis.h"
 
 #include <algorithm>
@@ -66,32 +67,6 @@ constexpr double kLowBandHz = 150.0;
 
 double Clamp(double value, double minimum, double maximum) {
   return std::max(minimum, std::min(maximum, value));
-}
-
-// Unnormalized in-place radix-2 FFT. The fixed 512-sample caller satisfies the
-// non-empty power-of-two precondition, so no generic padding is performed here.
-void Fft(std::vector<std::complex<double>>& values) {
-  const size_t size = values.size();
-  for (size_t index = 1, swapped = 0; index < size; ++index) {
-    size_t bit = size >> 1;
-    for (; swapped & bit; bit >>= 1) swapped ^= bit;
-    swapped ^= bit;
-    if (index < swapped) std::swap(values[index], values[swapped]);
-  }
-
-  for (size_t length = 2; length <= size; length <<= 1) {
-    const std::complex<double> root = std::polar(1.0, -2.0 * kPi / length);
-    for (size_t start = 0; start < size; start += length) {
-      std::complex<double> weight(1, 0);
-      for (size_t offset = 0; offset < length / 2; ++offset) {
-        const auto even = values[start + offset];
-        const auto odd = values[start + offset + length / 2] * weight;
-        values[start + offset] = even + odd;
-        values[start + offset + length / 2] = even - odd;
-        weight *= root;
-      }
-    }
-  }
 }
 
 struct OnsetEnvelopes {
@@ -155,6 +130,7 @@ OnsetEnvelopes OnsetEnvelope(
   result.full.assign(frame_count, 0);
   result.low.assign(frame_count, 0);
   std::vector<double> previous(frame_size / 2, 0);
+  const FftPlan fft(frame_size);
   std::vector<std::complex<double>> spectrum(frame_size);
   // The Hann shape depends on the fixed FFT size, not on the frame. Reuse it
   // instead of recomputing its cosine values for every structural frame.
@@ -168,7 +144,7 @@ OnsetEnvelopes OnsetEnvelope(
     for (size_t index = 0; index < frame_size; ++index) {
       spectrum[index] = std::complex<double>(samples[start + index] * window[index], 0);
     }
-    Fft(spectrum);
+    fft.transform(spectrum);
 
     double flux = 0;
     double low_flux = 0;

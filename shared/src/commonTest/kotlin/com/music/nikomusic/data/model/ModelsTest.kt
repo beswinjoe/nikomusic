@@ -98,6 +98,15 @@ class ModelsTest {
     private fun song(id: String) = ShelfItem(id, "", null, id, null)
 
     @Test
+    fun repeatThresholdUsesAllItemsAndCountsEachBrowseIdOnce() {
+        val first = HomeShelf("First", listOf(album("a"), album("b"), album("c"), song("x"), song("y")))
+        val partial = HomeShelf("Partial", listOf(album("a"), album("a"), album("b"), song("x"), song("y")))
+        val exact = HomeShelf("Exact", listOf(album("a"), album("b"), album("c"), album("d"), album("e")))
+        val later = HomeShelf("Later", listOf(album("c"), album("d"), album("e"), song("x"), song("y")))
+        assertEquals(listOf(partial, later), listOf(partial, exact, later).withoutRepeatsOf(listOf(first)))
+    }
+
+    @Test
     fun aReorderedReleaseShelfUnderAnotherTitleIsARepeat() {
         val albums = HomeShelf("Albums & singles", (1..10).map { album("a$it") })
         val reordered = HomeShelf("New albums & singles", (10 downTo 2).map { album("a$it") } + album("b"))

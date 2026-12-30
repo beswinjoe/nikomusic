@@ -965,7 +965,7 @@ object RecommendationEngine {
         val languages = listeningLanguages(profile, 0L)
         val strongestLanguage = languages.values.maxOrNull() ?: 0.0
         val seenBrowseIds = mutableSetOf<String>()
-        val seenVideoKeys = mutableMapOf<String, Int>()
+        val seenVideoKeys = mutableSetOf<String>()
         val out = mutableListOf<HomeShelf>()
 
         for (shelf in shelves) {
@@ -1001,14 +1001,13 @@ object RecommendationEngine {
                 if (isDiscover && bid != null && bid in seenBrowseIds) return@filter false
                 if (!isNewRelease && bid != null && !seenBrowseIds.add(bid)) return@filter false
                 if (vid != null) {
-                    val key = recordingKey(item.title, item.subtitle)
-                    val shownCount = seenVideoKeys[key] ?: 0
-                    if (shownCount >= 1) return@filter false
                     val leadArtist = artistSet(item.subtitle).minOrNull().orEmpty()
+                    val key = "${normalizedTitle(item.title)}::$leadArtist"
+                    if (key in seenVideoKeys) return@filter false
                     if (shelf.items.size >= 6 && leadArtist.isNotEmpty() && (shelfArtistCounts[leadArtist] ?: 0) >= 2) {
                         return@filter false
                     }
-                    seenVideoKeys[key] = shownCount + 1
+                    seenVideoKeys.add(key)
                     if (leadArtist.isNotEmpty()) {
                         shelfArtistCounts[leadArtist] = (shelfArtistCounts[leadArtist] ?: 0) + 1
                     }
