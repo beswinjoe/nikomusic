@@ -52,10 +52,10 @@ jobs:
     - name: Grant execute permission for gradlew
       run: chmod +x gradlew
 
-    - name: Build Signed Dev Update APK
+    - name: Build Dev Release APK
       run: |
         # The previous repository published through 1.10.13 before the run counter reset.
-        ./gradlew testDevDebugUnitTest assembleDevDebug -PandroidReleaseRun="$((13 + GITHUB_RUN_NUMBER))"
+        ./gradlew testDevDebugUnitTest assembleDevRelease -PandroidReleaseRun="$((13 + GITHUB_RUN_NUMBER))"
 
     - name: Publish the signed phone update
       env:
@@ -63,14 +63,20 @@ jobs:
       run: |
         set -euo pipefail
         trap 'echo "::error::Publish failed at script line $LINENO"' ERR
-        cd app/build/outputs/apk/dev/debug
+        cd app/build/outputs/apk/dev/release
         metadata=output-metadata.json
         version=$(jq -er '.elements[] | select(.type == "UNIVERSAL") | .versionName' "$metadata")
         apk=$(jq -er '.elements[] | select(.type == "UNIVERSAL") | .outputFile' "$metadata")
         tag="v$version"
         asset="NikoMusicDev-universal.apk"
         verifier=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+        zipalign="${verifier%/*}/zipalign"
+        if ! "$zipalign" -c -P 16 4 "$apk"; then
+          "$zipalign" -f -P 16 4 "$apk" "$RUNNER_TEMP/niko-aligned.apk"
+          apk="$RUNNER_TEMP/niko-aligned.apk"
+        fi
         "$verifier" sign --ks "$RUNNER_TEMP/niko-original.jks" --ks-key-alias androiddebugkey --ks-pass pass:android --key-pass pass:android --out "$asset" "$apk"
+        "$zipalign" -c -P 16 4 "$asset"
         "$verifier" verify --print-certs --print-certs-pem "$asset" > "$RUNNER_TEMP/certs.pem"
         actual=$(openssl x509 -in "$RUNNER_TEMP/certs.pem" -outform DER | sha256sum | cut -d ' ' -f1)
         echo "Verified APK certificate SHA-256: $actual"
