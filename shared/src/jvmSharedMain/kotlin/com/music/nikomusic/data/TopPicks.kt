@@ -654,43 +654,72 @@ object TopPicks {
             candidates += loaded
         }
 
-        // Graceful fallback when YTM category shelves return too few songs
-        if (candidates.size < MIN_FILTERED_QUEUE) {
-            val rule = RecommendationEngine.ruleFor(mood)
-            val queries = listOf(mood.name.replace('_', ' ') + " songs playlist") + rule.fallbackSearchQueries
-            for (query in queries.flatMap { query -> languages.map { "$it $query" } }) {
-                val hits = YtMusicRepository.search(query, SearchFilter.PLAYLISTS).getOrNull().orEmpty()
-                val plItem = hits.filterIsInstance<SearchResult.Browse>().map { it.item }.firstOrNull { sourceMatches(it.title, it.subtitle) }
-                if (plItem != null) {
-                    val pid = plItem.browseId.removePrefix("VL")
-                    val tracks = YtMusicRepository.playlistAsAudio(pid).getOrNull()?.takeIf { it.isNotEmpty() }
-                        ?: YtMusicRepository.browseSongs(plItem.browseId).getOrNull()?.songs.orEmpty()
-                    candidates += tracks.mapIndexed { idx, song ->
-                        RecommendationEngine.TrackCandidate(
-                            song = song,
-                            sourcePlaylistTitle = plItem.title,
-                            sourcePlaylistSubtitle = plItem.subtitle,
-                            sourceOrder = idx,
-                        )
-                    }
-                }
-                if (candidates.size >= MIN_FILTERED_QUEUE * 2) break
-            }
-        }
-
         val openers = recentMoodOpeners[mood].orEmpty()
-        val ranked = RecommendationEngine.rankTracks(
-            candidates = candidates.filter { RecommendationEngine.matchesMoodLanguage(
-                it.song.title, it.song.albumName.orEmpty(), languages, requireLabel = false,
-            ) },
+        val seed = System.nanoTime()
+        fun playableQueue() = RecommendationEngine.rankTracks(
+            candidates = candidates.filter {
+                RecommendationEngine.matchesMoodLanguage(
+                    it.song.title, it.song.albumName.orEmpty(), languages, requireLabel = false,
+                )
+            },
             profile = profile,
             mode = RecommendationEngine.RankingMode.MOOD,
             mood = mood,
             recentOpeners = openers,
             nowMs = System.currentTimeMillis(),
             limit = MOOD_QUEUE,
-            seed = System.nanoTime(),
+            seed = seed,
         )
+
+        // Count playable songs after filtering, since even a large playlist can be all videos.
+        var ranked = playableQueue()
+        if (ranked.size < MIN_FILTERED_QUEUE) {
+            val rule = RecommendationEngine.ruleFor(mood)
+            val queries = rule.fallbackSearchQueries.map { it.removeSuffix(" playlist") } +
+                (mood.name.replace('_', ' ') + " songs")
+            val searches = queries.distinct().flatMap { query ->
+                languages.map { language -> "$language $query" }
+            }
+            for (batch in searches.chunked(3)) {
+                candidates += batch.map { query ->
+                    async {
+                        YtMusicRepository.search(query, SearchFilter.SONGS).getOrNull().orEmpty()
+                            .filterIsInstance<SearchResult.Track>()
+                            .mapIndexed { index, hit ->
+                                RecommendationEngine.TrackCandidate(
+                                    song = hit.song,
+                                    sourcePlaylistTitle = query,
+                                    sourceOrder = index,
+                                )
+                            }
+                    }
+                }.awaitAll().flatten()
+                ranked = playableQueue()
+                if (ranked.size >= MIN_FILTERED_QUEUE) break
+            }
+            // Some regions only return matching collections in playlist search.
+            if (ranked.isEmpty()) {
+                for (query in searches) {
+                    val hits = YtMusicRepository.search("$query playlist", SearchFilter.PLAYLISTS).getOrNull().orEmpty()
+                    val plItem = hits.filterIsInstance<SearchResult.Browse>().map { it.item }.firstOrNull { sourceMatches(it.title, it.subtitle) }
+                    if (plItem != null) {
+                        val pid = plItem.browseId.removePrefix("VL")
+                        val tracks = YtMusicRepository.playlistAsAudio(pid).getOrNull()?.takeIf { it.isNotEmpty() }
+                            ?: YtMusicRepository.browseSongs(plItem.browseId).getOrNull()?.songs.orEmpty()
+                        candidates += tracks.mapIndexed { idx, song ->
+                            RecommendationEngine.TrackCandidate(
+                                song = song,
+                                sourcePlaylistTitle = plItem.title,
+                                sourcePlaylistSubtitle = plItem.subtitle,
+                                sourceOrder = idx,
+                            )
+                        }
+                    }
+                    ranked = playableQueue()
+                    if (ranked.isNotEmpty()) break
+                }
+            }
+        }
 
         if (ranked.isNotEmpty()) {
             val historySet = recentMoodOpeners.computeIfAbsent(mood) { java.util.Collections.synchronizedSet(LinkedHashSet()) }
