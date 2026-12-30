@@ -71,8 +71,8 @@ jobs:
         asset="NikoMusicDev-universal.apk"
         verifier=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
         "$verifier" sign --ks "$RUNNER_TEMP/niko-original.jks" --ks-key-alias androiddebugkey --ks-pass pass:android --key-pass pass:android --out "$asset" "$apk"
-        "$verifier" verify --print-certs "$asset" > "$RUNNER_TEMP/certs.txt"
-        actual=$(awk '/^Signer #1 certificate SHA-256 digest:/ {print $NF; exit}' "$RUNNER_TEMP/certs.txt")
+        "$verifier" verify --print-certs --print-certs-pem "$asset" > "$RUNNER_TEMP/certs.pem"
+        actual=$(openssl x509 -in "$RUNNER_TEMP/certs.pem" -outform DER | sha256sum | cut -d ' ' -f1)
         echo "Verified APK certificate SHA-256: $actual"
         test "$actual" = 23850456eb2799f6d23b0e7b91b88ad5e336d7e71b64ed14394ea4f1a2acbb26
         # The AutoMix downloader also reads model assets from releases/latest.
